@@ -1,5 +1,9 @@
 import { redirect } from 'next/navigation';
-import { getCurrentUser } from '@/lib/api/server';
+import {
+  getCurrentUser,
+  getRetentionSettings,
+  getSharingSettings,
+} from '@/lib/api/server';
 import { SettingsClient } from './SettingsClient';
 
 export default async function SettingsPage() {
@@ -7,5 +11,20 @@ export default async function SettingsPage() {
   if (!user) redirect('/login');
   if (!user.emailVerifiedAt) redirect('/verify-email');
 
-  return <SettingsClient name={user.name} email={user.email} />;
+  const sharing = user.activeOrganizationId
+    ? await getSharingSettings()
+    : null;
+  const retention = user.activeOrganizationId
+    ? await getRetentionSettings()
+    : null;
+
+  return (
+    <SettingsClient
+      name={user.name}
+      email={user.email}
+      isAdmin={user.role === 'ADMIN'}
+      sharing={sharing}
+      retention={retention}
+    />
+  );
 }

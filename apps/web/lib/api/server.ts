@@ -273,6 +273,28 @@ async function getCookieHeader(): Promise<string | null> {
   return cookieHeader || null;
 }
 
+export type SharingSettings = {
+  policy: 'ENABLED' | 'ORGANIZATION_ONLY' | 'DISABLED';
+  maxExpiry: 'HOUR' | 'DAY' | 'WEEK' | 'UNLIMITED';
+};
+
+export type RetentionSettings = {
+  conversationRetentionDays: number | null;
+  fileRetentionDays: number | null;
+};
+
+export async function getRetentionSettings(): Promise<RetentionSettings> {
+  const settings = await serverFetch<RetentionSettings>('/organizations/retention');
+  return (
+    settings ?? { conversationRetentionDays: null, fileRetentionDays: null }
+  );
+}
+
+export async function getSharingSettings(): Promise<SharingSettings> {
+  const settings = await serverFetch<SharingSettings>('/organizations/sharing');
+  return settings ?? { policy: 'ENABLED', maxExpiry: 'UNLIMITED' };
+}
+
 async function serverFetch<T>(path: string): Promise<T | null> {
   const cookieHeader = await getCookieHeader();
 

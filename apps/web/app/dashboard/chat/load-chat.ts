@@ -5,6 +5,7 @@ import {
   getFiles,
   getProviderModels,
   getProviderStatus,
+  getSharingSettings,
 } from '@/lib/api/server';
 
 export async function loadChatPageContext() {
@@ -22,12 +23,14 @@ export async function loadChatPageContext() {
     redirect('/onboarding');
   }
 
-  const [conversations, providerStatus, models, files] = await Promise.all([
-    getConversations(),
-    getProviderStatus(),
-    getProviderModels(),
-    getFiles(),
-  ]);
+  const [conversations, providerStatus, models, files, sharing] =
+    await Promise.all([
+      getConversations(),
+      getProviderStatus(),
+      getProviderModels(),
+      getFiles(),
+      getSharingSettings(),
+    ]);
 
   return {
     user,
@@ -35,5 +38,6 @@ export async function loadChatPageContext() {
     providerStatus,
     models,
     files,
+    sharing,
   };
 }

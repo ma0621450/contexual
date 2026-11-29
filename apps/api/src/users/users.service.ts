@@ -29,6 +29,13 @@ export class UsersService {
     });
   }
 
+  async findByGoogleSub(googleSub: string): Promise<AuthUser | null> {
+    return this.prisma.user.findUnique({
+      where: { googleSub },
+      include: { memberships: MEMBERSHIP_SELECT },
+    });
+  }
+
   async findByIdWithMemberships(userId: string): Promise<AuthUser | null> {
     return this.prisma.user.findUnique({
       where: { id: userId },
@@ -62,6 +69,46 @@ export class UsersService {
       data: { name, email: normalizedEmail, passwordHash },
       include: { memberships: MEMBERSHIP_SELECT },
     });
+  }
+
+  async createGoogleUser(
+    name: string,
+    email: string,
+    passwordHash: string,
+    googleSub: string,
+  ): Promise<AuthUser> {
+    return this.prisma.user.create({
+      data: {
+        name,
+        email: email.toLowerCase(),
+        passwordHash,
+        googleSub,
+        emailVerifiedAt: new Date(),
+      },
+      include: { memberships: MEMBERSHIP_SELECT },
+    });
+  }
+
+  async linkGoogleAccount(
+    userId: string,
+    googleSub: string,
+    verifyEmail: boolean,
+  ): Promise<AuthUser> {
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        googleSub,
+        ...(verifyEmail
+          ? {
+              emailVerifiedAt: new Date(),
+              emailVerificationOtpHash: null,
+              emailVerificationOtpExpiresAt: null,
+              emailVerificationOtpSentAt: null,
+            }
+          : {}),
+      },
+    });
+    return this.findByIdWithMembershipsOrThrow(userId);
   }
 
   async markEmailVerified(userId: string): Promise<AuthUser> {

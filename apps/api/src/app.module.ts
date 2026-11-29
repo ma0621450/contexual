@@ -14,9 +14,11 @@ import { MailModule } from './mail/mail.module';
 import { MemoriesModule } from './memories/memories.module';
 import { MembersModule } from './members/members.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
+import { OrganizationDataModule } from './organization-data/organization-data.module';
 import { PlatformModule } from './platform/platform.module';
 import { ProvidersModule } from './providers/providers.module';
 import { RateLimitModule } from './rate-limit/rate-limit.module';
+import { RetentionModule } from './retention/retention.module';
 import { ImpersonationInterceptor } from './common/interceptors/impersonation.interceptor';
 
 @Module({
@@ -28,10 +30,12 @@ import { ImpersonationInterceptor } from './common/interceptors/impersonation.in
     AuditModule,
     DatabaseModule,
     RateLimitModule,
+    RetentionModule,
     FilesModule,
     HealthModule,
     AuthModule,
     OnboardingModule,
+    OrganizationDataModule,
     MembersModule,
     ProvidersModule,
     ChatModule,

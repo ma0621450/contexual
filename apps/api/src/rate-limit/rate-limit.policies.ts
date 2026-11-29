@@ -23,6 +23,7 @@ export const RATE_LIMITS = {
   loginAccount: rule('login-fail:account', 20, HOUR),
 
   registerIp: rule('register:ip', 20, HOUR),
+  googleAuthIp: rule('google-auth:ip', 30, 15 * MINUTE),
 
   otpVerifyUser: rule('otp-fail:user', 5, 15 * MINUTE),
   otpVerifyUserDaily: rule('otp-fail:user-day', 20, 24 * HOUR),

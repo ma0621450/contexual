@@ -2,7 +2,7 @@ import { ChatClient } from './ChatClient';
 import { loadChatPageContext } from './load-chat';
 
 export default async function ChatPage() {
-  const { user, conversations, providerStatus, models, files } =
+  const { user, conversations, providerStatus, models, files, sharing } =
     await loadChatPageContext();
 
   return (
@@ -15,6 +15,8 @@ export default async function ChatPage() {
       initialFiles={files}
       isAdmin={user.role === 'ADMIN'}
       firstName={user.name?.trim().split(/\s+/)[0] || 'there'}
+      sharingPolicy={sharing.policy}
+      shareMaxExpiry={sharing.maxExpiry}
     />
   );
 }

@@ -7,14 +7,17 @@ import { apiFetch } from '@/lib/api/client';
 import { AuthSplitLayout } from '@/components/auth/AuthShell';
 import {
   AuthButton,
+  AuthDivider,
   AuthFooter,
   AuthHeading,
   AuthInput,
   AuthNotice,
   AuthTextLink,
   Emoji,
+  GoogleSignInButton,
   PasswordInput,
 } from '@/components/auth/AuthControls';
+import { googleAuthError } from '@/lib/auth/google';
 import { SuccessScreen } from '@/components/auth/TransitionScreen';
 import { getSafeInternalReturnPath } from '@/lib/auth/return-path';
 import { collectFieldErrors, firstName } from '@/lib/auth/form';
@@ -96,12 +99,14 @@ function LoginForm() {
         />
 
         <div className="flex flex-col gap-[37px]">
+          <GoogleSignInButton screen="login" returnPath={returnPath} />
+          <AuthDivider />
           <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-[39px]">
             <div className="flex flex-col gap-[22px]">
               {passwordChanged ? (
                 <AuthNotice>Password changed. Sign in again with your new password.</AuthNotice>
               ) : null}
-              <AuthNotice tone="error">{formError}</AuthNotice>
+              <AuthNotice tone="error">{formError || googleAuthError(searchParams.get('error'))}</AuthNotice>
               <AuthInput
                 label="Email"
                 name="email"

@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
+import { RetentionModule } from '../retention/retention.module';
 import { MembersController } from './members.controller';
 import { MembersService } from './members.service';
 
 @Module({
+  imports: [RetentionModule],
   controllers: [MembersController],
   providers: [MembersService],
 })

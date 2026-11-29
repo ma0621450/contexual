@@ -88,6 +88,57 @@ enum TeamSize {
   SIZE_100_PLUS
 }
 
+/// Who may open a conversation link.
+/// ENABLED keeps anonymous public links. ORGANIZATION_ONLY keeps the link
+/// inside the workspace. DISABLED turns sharing off.
+enum PublicSharingPolicy {
+  ENABLED
+  ORGANIZATION_ONLY
+  DISABLED
+}
+
+/// Longest lifetime an admin allows for a newly created share link.
+enum PublicShareMaxExpiry {
+  HOUR
+  DAY
+  WEEK
+  UNLIMITED
+}
+
+enum DataRetentionTargetType {
+  CONVERSATION
+  FILE
+}
+
+enum DataRetentionJobStatus {
+  PENDING
+  PROCESSING
+  RETRY
+  /// Physical deletion is authorized. A policy change cannot cancel the job.
+  DELETING
+  COMPLETED
+  FAILED
+}
+
+/// Lifecycle of an organization export request. Phase 1 only creates PENDING jobs.
+enum OrganizationExportJobStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+  EXPIRED
+  CANCELLED
+}
+
+/// Lifecycle of an organization deletion request. Phase 1 only schedules or cancels.
+enum OrganizationDeletionStatus {
+  SCHEDULED
+  CANCELLED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
 enum EmailOutboxStatus {
   PENDING
   PROCESSING
@@ -97,12 +148,14 @@ enum EmailOutboxStatus {
 }
 
 model User {
-  id              String   @id @default(cuid())
-  email           String   @unique
+  id              String    @id @default(cuid())
+  email           String    @unique
   passwordHash    String
+  /// Google `sub` for accounts that sign in with Google. Null for password-only users.
+  googleSub       String?   @unique
   name            String
   emailVerifiedAt DateTime?
-  sessionVersion  Int      @default(0)
+  sessionVersion  Int       @default(0)
 
   emailVerificationOtpHash      String?
   emailVerificationOtpExpiresAt DateTime?
@@ -113,16 +166,18 @@ model User {
   activeOrganizationId String?
   activeOrganization   Organization? @relation("ActiveOrg", fields: [activeOrganizationId], references: [id], onDelete: SetNull)
 
-  memberships     Membership[]
-  conversations   Conversation[]
-  chatFolders     ChatFolder[]
-  memories        Memory[]
-  uploadedFiles   StoredFile[]
-  auditLogs       AuditLog[]       @relation("AuditActor")
-  sentInvites     Invite[]         @relation("InviteSender")
-  refreshTokens   RefreshToken[]
+  memberships        Membership[]
+  conversations      Conversation[]
+  chatFolders        ChatFolder[]
+  memories           Memory[]
+  uploadedFiles      StoredFile[]
+  auditLogs          AuditLog[]                    @relation("AuditActor")
+  sentInvites        Invite[]                      @relation("InviteSender")
+  refreshTokens      RefreshToken[]
   connectedProviders OrganizationProvider[]
-  impersonations  ImpersonationGrant[] @relation("ImpersonationTarget")
+  impersonations     ImpersonationGrant[]          @relation("ImpersonationTarget")
+  exportJobs         OrganizationExportJob[]       @relation("ExportRequester")
+  deletionRequests   OrganizationDeletionRequest[] @relation("DeletionRequester")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -131,38 +186,47 @@ model User {
 }
 
 model Organization {
-  id   String @id @default(cuid())
-  name String
+  id                        String               @id @default(cuid())
+  name                      String
   /// Workspace URL identifier.
-  slug String @unique
-  organizationType OrganizationType?
-  teamSize         TeamSize?
+  slug                      String               @unique
+  organizationType          OrganizationType?
+  teamSize                  TeamSize?
+  publicSharingPolicy       PublicSharingPolicy  @default(ENABLED)
+  publicShareMaxExpiry      PublicShareMaxExpiry @default(UNLIMITED)
+  /// Null keeps conversations until someone deletes them.
+  conversationRetentionDays Int?
+  /// Null keeps uploaded files until someone deletes them.
+  fileRetentionDays         Int?
 
-  planTier  PlanTier @default(FREE)
-  maxMembers Int     @default(3)
-  monthlySpendLimitCents Int? @default(0)
-  monthlySpendUsedCents  Int  @default(0)
-  monthlyTokenLimit      Int? @default(0)
-  monthlyTokensUsed      Int  @default(0)
+  planTier               PlanTier @default(FREE)
+  maxMembers             Int      @default(3)
+  monthlySpendLimitCents Int?     @default(0)
+  monthlySpendUsedCents  Int      @default(0)
+  monthlyTokenLimit      Int?     @default(0)
+  monthlyTokensUsed      Int      @default(0)
   usagePeriodStartedAt   DateTime @default(now())
 
   stripeCustomerId     String? @unique
   stripeSubscriptionId String? @unique
   subscriptionStatus   String?
 
-  memberships   Membership[]
-  conversations Conversation[]
-  chatFolders   ChatFolder[]
-  memories      Memory[]
-  files         StoredFile[]
-  invites       Invite[]
-  auditLogs     AuditLog[]
-  activeUsers   User[]        @relation("ActiveOrg")
-  stripeEvents  StripeEvent[]
-  usageLogs     UsageLog[]
-  usageReservations UsageReservation[]
-  fileProcessingJobs FileProcessingJob[]
-  providers     OrganizationProvider[]
+  memberships         Membership[]
+  conversations       Conversation[]
+  chatFolders         ChatFolder[]
+  memories            Memory[]
+  files               StoredFile[]
+  invites             Invite[]
+  auditLogs           AuditLog[]
+  activeUsers         User[]                        @relation("ActiveOrg")
+  stripeEvents        StripeEvent[]
+  usageLogs           UsageLog[]
+  usageReservations   UsageReservation[]
+  fileProcessingJobs  FileProcessingJob[]
+  retentionJobs       DataRetentionJob[]
+  exportJobs          OrganizationExportJob[]
+  deletionRequests    OrganizationDeletionRequest[]
+  providers           OrganizationProvider[]
   impersonationGrants ImpersonationGrant[]
 
   storageBytesUsed BigInt @default(0)
@@ -203,16 +267,16 @@ model Membership {
   organizationId String
   role           MembershipRole @default(MEMBER)
 
-  spendLimitCents     Int?     @default(0)
-  spendUsedCents       Int     @default(0)
-  tokenLimit           Int?    @default(0)
-  tokensUsed           Int     @default(0)
+  spendLimitCents      Int?     @default(0)
+  spendUsedCents       Int      @default(0)
+  tokenLimit           Int?     @default(0)
+  tokensUsed           Int      @default(0)
   spendPeriodStartedAt DateTime @default(now())
 
   suspended Boolean @default(false)
 
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   usageReservations UsageReservation[]
 
   createdAt DateTime @default(now())
@@ -224,12 +288,12 @@ model Membership {
 }
 
 model Invite {
-  id             String       @id @default(cuid())
+  id             String         @id @default(cuid())
   email          String
   organizationId String
   role           MembershipRole @default(MEMBER)
-  status         InviteStatus @default(PENDING)
-  token          String       @unique
+  status         InviteStatus   @default(PENDING)
+  token          String         @unique
   /// SHA-256 of a secret delivered only inside the invitation email; proves inbox control.
   emailProofHash String?
 
@@ -246,15 +310,15 @@ model Invite {
 }
 
 model ChatFolder {
-  id             String @id @default(cuid())
+  id             String  @id @default(cuid())
   organizationId String
   userId         String
   name           String
   instructions   String? @db.Text
   defaultModel   String?
 
-  organization  Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization  Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   conversations Conversation[]
   files         ChatFolderFile[]
 
@@ -276,21 +340,21 @@ model ChatFolderFile {
 }
 
 model Conversation {
-  id             String   @id @default(cuid())
+  id             String @id @default(cuid())
   organizationId String
   userId         String
 
-  title    String  @default("New Conversation")
-  provider AiProvider
-  model    String
-  folderId String?
-  pinnedAt DateTime?
-  instructions String? @db.Text
-  shareToken      String?   @unique
-  isShared        Boolean   @default(false)
-  shareExpiresAt  DateTime?
-  activeLeafId    String?
-  webSearchEnabled Boolean @default(false)
+  title            String     @default("New Conversation")
+  provider         AiProvider
+  model            String
+  folderId         String?
+  pinnedAt         DateTime?
+  instructions     String?    @db.Text
+  shareToken       String?    @unique
+  isShared         Boolean    @default(false)
+  shareExpiresAt   DateTime?
+  activeLeafId     String?
+  webSearchEnabled Boolean    @default(false)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -299,13 +363,16 @@ model Conversation {
   messages  Message[]
   usageLogs UsageLog[]
 
-  isArchived Boolean @default(false)
+  isArchived     Boolean  @default(false)
+  /// Last time a message was sent or received. Retention uses this, not updatedAt.
+  lastActivityAt DateTime @default(now())
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([organizationId, userId])
   @@index([organizationId, userId, updatedAt])
+  @@index([organizationId, lastActivityAt])
   @@index([organizationId, shareToken])
   @@index([folderId])
 }
@@ -335,16 +402,16 @@ model Message {
   parentId       String?
   role           MessageRole
 
-  content String @db.Text
+  content  String @db.Text
   metadata Json?
 
   promptTokens     Int?
   completionTokens Int?
 
-  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  parent       Message?     @relation("MessageTree", fields: [parentId], references: [id], onDelete: SetNull)
-  children     Message[]    @relation("MessageTree")
-  attachments MessageAttachment[]
+  conversation Conversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  parent       Message?            @relation("MessageTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children     Message[]           @relation("MessageTree")
+  attachments  MessageAttachment[]
 
   createdAt DateTime @default(now())
 
@@ -373,9 +440,9 @@ model StoredFile {
   extractedText       String?              @db.Text
   embedding           Json?
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  uploadedBy   User         @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
-  attachments MessageAttachment[]
+  organization  Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  uploadedBy    User                @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+  attachments   MessageAttachment[]
   processingJob FileProcessingJob?
   folderLinks   ChatFolderFile[]
 
@@ -412,6 +479,90 @@ model FileProcessingJob {
   @@index([lockedAt])
 }
 
+model DataRetentionJob {
+  id                   String                  @id @default(cuid())
+  organizationId       String
+  targetType           DataRetentionTargetType
+  targetId             String
+  storageKey           String?
+  status               DataRetentionJobStatus  @default(PENDING)
+  attempts             Int                     @default(0)
+  maxAttempts          Int                     @default(5)
+  runAfter             DateTime                @default(now())
+  lockedAt             DateTime?
+  lockedBy             String?
+  lastError            String?
+  /// Set when a file deletion is authorized. Storage deletion is not reversible
+  /// after this timestamp commits, because object storage is outside the database
+  /// transaction.
+  deletionAuthorizedAt DateTime?
+  createdAt            DateTime                @default(now())
+  completedAt          DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, targetType, targetId])
+  @@index([organizationId, status, runAfter])
+  @@index([lockedAt])
+}
+
+/// One active job per organization is enforced by a partial unique index in SQL.
+/// Prisma cannot model that index. The row stores no export bytes and no secrets.
+model OrganizationExportJob {
+  id             String                      @id @default(cuid())
+  organizationId String
+  requestedById  String
+  status         OrganizationExportJobStatus @default(PENDING)
+  attempts       Int                         @default(0)
+  maxAttempts    Int                         @default(5)
+  runAfter       DateTime                    @default(now())
+  lockedAt       DateTime?
+  lockedBy       String?
+  lastError      String?
+  storageKey     String?
+  byteSize       BigInt?
+  expiresAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  requestedBy  User         @relation("ExportRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, status, runAfter])
+  @@index([organizationId, createdAt])
+  @@index([lockedAt])
+}
+
+/// One active request per organization is enforced by a partial unique index in SQL.
+/// confirmationHash is a SHA-256 of the organization id and confirmed slug, never a password.
+model OrganizationDeletionRequest {
+  id               String                     @id @default(cuid())
+  organizationId   String
+  requestedById    String
+  status           OrganizationDeletionStatus @default(SCHEDULED)
+  scheduledFor     DateTime
+  cancelledAt      DateTime?
+  startedAt        DateTime?
+  completedAt      DateTime?
+  confirmationHash String
+  attempts         Int                        @default(0)
+  maxAttempts      Int                        @default(5)
+  runAfter         DateTime
+  lockedAt         DateTime?
+  lockedBy         String?
+  lastError        String?
+  createdAt        DateTime                   @default(now())
+  updatedAt        DateTime                   @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  requestedBy  User         @relation("DeletionRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, status, runAfter])
+  @@index([organizationId, createdAt])
+  @@index([lockedAt])
+}
+
 model MessageAttachment {
   messageId String
   fileId    String
@@ -424,18 +575,18 @@ model MessageAttachment {
 }
 
 model UsageLog {
-  id             String   @id @default(cuid())
+  id             String  @id @default(cuid())
   organizationId String
   userId         String
   conversationId String?
 
-  provider         AiProvider
-  model            String
-  promptTokens     Int
-  completionTokens Int
+  provider           AiProvider
+  model              String
+  promptTokens       Int
+  completionTokens   Int
   estimatedCostCents Int
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())
@@ -464,7 +615,7 @@ model UsageReservation {
 }
 
 model AuditLog {
-  id             String   @id @default(cuid())
+  id             String  @id @default(cuid())
   organizationId String
   actorId        String?
 
@@ -587,25 +738,25 @@ model StripeEvent {
 }
 
 model EmailOutbox {
-  id             String            @id @default(cuid())
-  idempotencyKey String            @unique
-  to             String
-  subject        String
-  html           String            @db.Text
-  text           String            @db.Text
-  status         EmailOutboxStatus @default(PENDING)
-  attempts       Int               @default(0)
-  maxAttempts    Int               @default(5)
-  runAfter       DateTime          @default(now())
-  lockedAt       DateTime?
-  lockedBy       String?
-  providerId     String?
-  lastError      String?
-  sentAt         DateTime?
+  id                String            @id @default(cuid())
+  idempotencyKey    String            @unique
+  to                String
+  subject           String
+  html              String            @db.Text
+  text              String            @db.Text
+  status            EmailOutboxStatus @default(PENDING)
+  attempts          Int               @default(0)
+  maxAttempts       Int               @default(5)
+  runAfter          DateTime          @default(now())
+  lockedAt          DateTime?
+  lockedBy          String?
+  providerId        String?
+  lastError         String?
+  sentAt            DateTime?
   /// Set once html/text are cleared after delivery finishes; bodies carry one-time secrets.
   contentRedactedAt DateTime?
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
   @@index([status, runAfter])
   @@index([lockedAt])

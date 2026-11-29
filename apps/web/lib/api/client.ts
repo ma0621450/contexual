@@ -437,6 +437,7 @@ export async function shareConversation(
     shareToken: string;
     isShared: boolean;
     shareExpiresAt?: string | null;
+    visibility: 'public' | 'organization';
   }>(`/chat/conversations/${id}/share`, {
     method: 'POST',
     body: JSON.stringify({ expiresIn: expiresIn ?? 'never' }),

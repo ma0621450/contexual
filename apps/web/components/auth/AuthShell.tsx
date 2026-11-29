@@ -106,7 +106,7 @@ export function AuthSplitLayout({
   return (
     <div className="relative flex min-h-screen overflow-hidden bg-base p-[13px] text-white">
       <CornerGlow />
-      <main className="relative flex flex-1 items-center justify-center px-6 py-16 lg:justify-start lg:px-0 lg:pl-[clamp(24px,8.4vw,108px)]">
+      <main className="relative flex flex-1 items-center justify-center px-6 py-16 lg:px-10">
         <div className="w-full max-w-[438px]">{children}</div>
       </main>
       <div className="relative hidden w-[min(706px,49vw)] shrink-0 overflow-hidden rounded-[10px] lg:block">

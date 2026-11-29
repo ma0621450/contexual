@@ -7,7 +7,7 @@ export default async function ChatConversationPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const { user, conversations, providerStatus, models, files } =
+  const { user, conversations, providerStatus, models, files, sharing } =
     await loadChatPageContext();
 
   return (
@@ -21,6 +21,8 @@ export default async function ChatConversationPage({
       isAdmin={user.role === 'ADMIN'}
       firstName={user.name?.trim().split(/\s+/)[0] || 'there'}
       initialConversationId={id}
+      sharingPolicy={sharing.policy}
+      shareMaxExpiry={sharing.maxExpiry}
     />
   );
 }

@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { MembershipRole } from '@contexual/database';
@@ -21,16 +22,23 @@ import {
   CreateInviteDto,
   SetOrganizationLimitsDto,
   SetSpendLimitDto,
+  UpdateRetentionPolicyDto,
+  UpdateSharingPolicyDto,
   SetTokenLimitDto,
   SuspendMemberDto,
   UpdateMemberRoleDto,
 } from './dto/members.dto';
 import { MembersService } from './members.service';
+import { RetentionService } from '../retention/retention.service';
+import { parseRetentionQuery } from '../retention/retention.policy';
 
 @Controller('organizations')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class MembersController {
-  constructor(private readonly membersService: MembersService) {}
+  constructor(
+    private readonly membersService: MembersService,
+    private readonly retentionService: RetentionService,
+  ) {}
 
   @Get('overview')
   getOverview(@ActiveOrg() organizationId: string) {
@@ -183,6 +191,64 @@ export class MembersController {
       organizationId,
       user.id,
       dto,
+    );
+  }
+
+  @Get('retention')
+  getRetentionPolicy(@ActiveOrg() organizationId: string) {
+    return this.retentionService.getSettings(organizationId);
+  }
+
+  @Get('retention/preview')
+  previewRetention(
+    @ActiveOrg() organizationId: string,
+    @Query('conversationRetentionDays') conversationRetentionDays?: string,
+    @Query('fileRetentionDays') fileRetentionDays?: string,
+  ) {
+    return this.retentionService.preview(organizationId, {
+      conversationRetentionDays: parseRetentionQuery(
+        conversationRetentionDays,
+        'Conversation retention',
+      ),
+      fileRetentionDays: parseRetentionQuery(
+        fileRetentionDays,
+        'File retention',
+      ),
+    });
+  }
+
+  @Patch('retention')
+  @Roles(MembershipRole.ADMIN)
+  updateRetentionPolicy(
+    @ActiveOrg() organizationId: string,
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpdateRetentionPolicyDto,
+  ) {
+    return this.retentionService.updateSettings(
+      organizationId,
+      user.id,
+      dto.conversationRetentionDays,
+      dto.fileRetentionDays,
+    );
+  }
+
+  @Get('sharing')
+  getSharingPolicy(@ActiveOrg() organizationId: string) {
+    return this.membersService.getSharingPolicy(organizationId);
+  }
+
+  @Patch('sharing')
+  @Roles(MembershipRole.ADMIN)
+  updateSharingPolicy(
+    @ActiveOrg() organizationId: string,
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpdateSharingPolicyDto,
+  ) {
+    return this.membersService.updateSharingPolicy(
+      organizationId,
+      user.id,
+      dto.policy,
+      dto.maxExpiry,
     );
   }
 

@@ -105,7 +105,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { ChatShareDialog } from '@/components/chat/ChatShareDialog';
+import {
+  allowedShareExpiries,
+  ChatShareDialog,
+  type PublicShareMaxExpiry,
+  type PublicSharingPolicy,
+} from '@/components/chat/ChatShareDialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -194,6 +199,8 @@ type ChatClientProps = {
   initialDetail?: ConversationDetail | null;
   readOnly?: boolean;
   publicView?: boolean;
+  sharingPolicy?: PublicSharingPolicy;
+  shareMaxExpiry?: PublicShareMaxExpiry;
 };
 
 type ChatAttachment = {
@@ -232,6 +239,8 @@ export function ChatClient({
   initialDetail = null,
   readOnly = false,
   publicView = false,
+  sharingPolicy = 'ENABLED',
+  shareMaxExpiry = 'UNLIMITED',
 }: ChatClientProps) {
   const [conversations, setConversations] =
     useState<ConversationSummary[]>(initialConversations);
@@ -1419,6 +1428,7 @@ export function ChatClient({
             .every((item) => item.role !== 'ASSISTANT')
         }
         sending={sending}
+        concealFiles={publicView}
         onOpenCanvas={setActiveCanvas}
         onContinueClarifying={
           !sending && !readOnly
@@ -2216,7 +2226,13 @@ export function ChatClient({
                 variant="ghost"
                 size="icon"
                 aria-label="Share conversation"
-                title="Share with organization"
+                title={
+                  sharingPolicy === 'DISABLED'
+                    ? 'Sharing is disabled for this workspace'
+                    : sharingPolicy === 'ORGANIZATION_ONLY'
+                      ? 'Share with organization'
+                      : 'Share public link'
+                }
                 onClick={() => setShareOpen(true)}
               >
                 {shareCopied ? (
@@ -3173,16 +3189,26 @@ export function ChatClient({
       <ChatShareDialog
         open={shareOpen}
         expiry={shareExpiry}
+        policy={sharingPolicy}
+        maxExpiry={shareMaxExpiry}
         onOpenChange={setShareOpen}
         onExpiryChange={setShareExpiry}
         onCopy={() => {
-          if (!activeId) return;
-          void shareConversation(activeId, shareExpiry).then((result) => {
+          if (!activeId || sharingPolicy === 'DISABLED') return;
+          const allowed = allowedShareExpiries(shareMaxExpiry);
+          const expiryToShare = allowed.includes(shareExpiry)
+            ? shareExpiry
+            : allowed[allowed.length - 1];
+          void shareConversation(activeId, expiryToShare).then((result) => {
             if (!result.ok) {
               setError(result.error);
               return;
             }
-            const url = `${window.location.origin}/share/${result.data.shareToken}`;
+            const path =
+              result.data.visibility === 'organization'
+                ? `/dashboard/chat/shared/${result.data.shareToken}`
+                : `/share/${result.data.shareToken}`;
+            const url = `${window.location.origin}${path}`;
             void navigator.clipboard.writeText(url);
             setShareCopied(true);
             window.setTimeout(() => setShareCopied(false), 2000);

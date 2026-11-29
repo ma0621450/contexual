@@ -44,6 +44,7 @@ export function MessageRow({
   branchIndex,
   branchCount,
   onBranch,
+  concealFiles = false,
 }: {
   message: ChatMessage;
   streaming: boolean;
@@ -59,6 +60,7 @@ export function MessageRow({
   branchIndex?: number;
   branchCount?: number;
   onBranch?: (direction: -1 | 1) => void;
+  concealFiles?: boolean;
 }) {
   const isUser = message.role === 'USER';
   const [editing, setEditing] = useState(false);
@@ -127,21 +129,31 @@ export function MessageRow({
               </div>
               {fileAttachments.length ? (
                 <div className="mt-2 space-y-1 border-t border-white/15 pt-2">
-                  {fileAttachments.map((file) => (
-                    <a
-                      key={file.id}
-                      href={`/api/files/${file.id}/download`}
-                      className="flex items-center gap-1.5 text-xs underline underline-offset-2"
-                    >
-                      <FileIcon className="size-3.5 shrink-0" />
-                      <span className="truncate">{file.filename}</span>
-                    </a>
-                  ))}
+                  {fileAttachments.map((file) =>
+                    concealFiles ? (
+                      <span
+                        key={file.id}
+                        className="flex items-center gap-1.5 text-xs"
+                      >
+                        <FileIcon className="size-3.5 shrink-0" />
+                        <span className="truncate">{file.filename}</span>
+                      </span>
+                    ) : (
+                      <a
+                        key={file.id}
+                        href={`/api/files/${file.id}/download`}
+                        className="flex items-center gap-1.5 text-xs underline underline-offset-2"
+                      >
+                        <FileIcon className="size-3.5 shrink-0" />
+                        <span className="truncate">{file.filename}</span>
+                      </a>
+                    ),
+                  )}
                 </div>
               ) : null}
             </div>
           ) : null}
-          {imageAttachments.length ? (
+          {imageAttachments.length && !concealFiles ? (
             <ImageFan
               align="end"
               images={imageAttachments.map((file) => ({
@@ -197,7 +209,7 @@ export function MessageRow({
           }
         />
 
-        {imageAttachments.length ? (
+        {imageAttachments.length && !concealFiles ? (
           <div className="mt-3">
             <ImageFan
               align="start"
@@ -211,7 +223,13 @@ export function MessageRow({
         ) : null}
         {fileAttachments.length ? (
           <div className="mt-3 space-y-1 border-t border-border pt-2">
-            {fileAttachments.map((file) => (
+            {fileAttachments.map((file) =>
+              concealFiles ? (
+                <span key={file.id} className="flex items-center gap-1.5 text-xs">
+                  <FileIcon className="size-3.5 shrink-0" />
+                  <span className="truncate">{file.filename}</span>
+                </span>
+              ) : (
               <a
                 key={file.id}
                 href={`/api/files/${file.id}/download`}
@@ -220,7 +238,8 @@ export function MessageRow({
                 <FileIcon className="size-3.5 shrink-0" />
                 <span className="truncate">{file.filename}</span>
               </a>
-            ))}
+              ),
+            )}
           </div>
         ) : null}
 

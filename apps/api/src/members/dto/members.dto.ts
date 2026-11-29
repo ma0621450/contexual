@@ -7,8 +7,14 @@ import {
   IsOptional,
   Max,
   Min,
+  ValidateBy,
 } from 'class-validator';
-import { MembershipRole, PlanTier } from '@contexual/database';
+import {
+  MembershipRole,
+  PlanTier,
+  PublicShareMaxExpiry,
+  PublicSharingPolicy,
+} from '@contexual/database';
 
 export class CreateInviteDto {
   @Transform(({ value }: { value: unknown }) =>
@@ -60,4 +66,38 @@ export class SetOrganizationLimitsDto {
   @Min(0)
   @Max(2_000_000_000)
   monthlyTokenLimit!: number;
+}
+
+function IsRetentionDays() {
+  return ValidateBy({
+    name: 'isRetentionDays',
+    validator: {
+      validate: (value: unknown) =>
+        value === null ||
+        value === 30 ||
+        value === 60 ||
+        value === 90 ||
+        value === 180 ||
+        value === 365,
+      defaultMessage: () =>
+        'Retention must be never or one of 30, 60, 90, 180, or 365 days',
+    },
+  });
+}
+
+export class UpdateRetentionPolicyDto {
+  @IsRetentionDays()
+  conversationRetentionDays!: number | null;
+
+  @IsRetentionDays()
+  fileRetentionDays!: number | null;
+}
+
+export class UpdateSharingPolicyDto {
+  @IsEnum(PublicSharingPolicy, { message: 'Invalid sharing policy' })
+  policy!: PublicSharingPolicy;
+
+  @IsOptional()
+  @IsEnum(PublicShareMaxExpiry, { message: 'Invalid share expiry limit' })
+  maxExpiry?: PublicShareMaxExpiry;
 }

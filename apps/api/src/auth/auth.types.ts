@@ -35,6 +35,7 @@ export type AuthUser = {
   email: string;
   name: string;
   emailVerifiedAt: Date | null;
+  googleSub?: string | null;
   sessionVersion: number;
   activeOrganizationId: string | null;
   memberships: AuthMembership[];

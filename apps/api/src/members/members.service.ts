@@ -7,7 +7,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { InviteStatus, MembershipRole, PlanTier } from '@contexual/database';
+import {
+  InviteStatus,
+  MembershipRole,
+  PlanTier,
+  PublicShareMaxExpiry,
+  PublicSharingPolicy,
+} from '@contexual/database';
 import { AuditService } from '../audit/audit.service';
 import { getUtcMonthStart } from '../common/usage/usage-period';
 import { MailService } from '../mail/mail.service';
@@ -701,5 +707,55 @@ export class MembersService {
     });
 
     return currentPeriodStart;
+  }
+
+  async getSharingPolicy(organizationId: string) {
+    const organization = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: {
+        publicSharingPolicy: true,
+        publicShareMaxExpiry: true,
+      },
+    });
+    if (!organization) {
+      throw new NotFoundException('Organization not found');
+    }
+    return {
+      policy: organization.publicSharingPolicy,
+      maxExpiry: organization.publicShareMaxExpiry,
+    };
+  }
+
+  async updateSharingPolicy(
+    organizationId: string,
+    actorId: string,
+    policy: PublicSharingPolicy,
+    maxExpiry?: PublicShareMaxExpiry,
+  ) {
+    const current = await this.getSharingPolicy(organizationId);
+    const nextMaxExpiry = maxExpiry ?? current.maxExpiry;
+    if (current.policy === policy && current.maxExpiry === nextMaxExpiry) {
+      return { policy, maxExpiry: nextMaxExpiry };
+    }
+
+    await this.prisma.organization.update({
+      where: { id: organizationId },
+      data: {
+        publicSharingPolicy: policy,
+        publicShareMaxExpiry: nextMaxExpiry,
+      },
+    });
+    await this.auditService.record({
+      organizationId,
+      actorId,
+      action: 'organization.sharing_policy_updated',
+      details: {
+        previousPolicy: current.policy,
+        policy,
+        previousMaxExpiry: current.maxExpiry,
+        maxExpiry: nextMaxExpiry,
+      },
+    });
+    return { policy, maxExpiry: nextMaxExpiry };
   }
 }

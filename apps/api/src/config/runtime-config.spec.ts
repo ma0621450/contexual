@@ -45,6 +45,15 @@ describe('validateRuntimeConfig', () => {
     expect(message).toContain('FILE_SCANNING_REQUIRED');
   });
 
+  it('requires Google OAuth credentials as a pair', () => {
+    expect(() =>
+      validateRuntimeConfig({
+        ...validProductionEnv,
+        GOOGLE_CLIENT_ID: 'client-id',
+      }),
+    ).toThrow('GOOGLE_CLIENT_ID');
+  });
+
   it.each([undefined, '0', '6', 'all', '1.5'])(
     'requires an explicit edge proxy count in production (%s)',
     (value) => {

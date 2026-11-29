@@ -109,6 +109,13 @@ export function validateRuntimeConfig(
       'S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set together',
     );
   }
+  const hasGoogleId = Boolean(env.GOOGLE_CLIENT_ID?.trim());
+  const hasGoogleSecret = Boolean(env.GOOGLE_CLIENT_SECRET?.trim());
+  if (hasGoogleId !== hasGoogleSecret) {
+    errors.push(
+      'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set together',
+    );
+  }
 
   if (errors.length > 0) {
     throw new Error(

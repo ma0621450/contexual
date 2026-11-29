@@ -7,14 +7,17 @@ import { apiFetch } from '@/lib/api/client';
 import { AuthSplitLayout } from '@/components/auth/AuthShell';
 import {
   AuthButton,
+  AuthDivider,
   AuthFooter,
   AuthHeading,
   AuthInput,
   AuthNotice,
   AuthTextLink,
   Emoji,
+  GoogleSignInButton,
   PasswordInput,
 } from '@/components/auth/AuthControls';
+import { googleAuthError } from '@/lib/auth/google';
 import { getSafeInternalReturnPath } from '@/lib/auth/return-path';
 import { collectFieldErrors } from '@/lib/auth/form';
 
@@ -99,9 +102,11 @@ function SignUpForm() {
         />
 
         <div className="flex flex-col gap-[37px]">
+          <GoogleSignInButton screen="signup" returnPath={returnPath} />
+          <AuthDivider />
           <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-[39px]">
             <div className="flex flex-col gap-[22px]">
-              <AuthNotice tone="error">{formError}</AuthNotice>
+              <AuthNotice tone="error">{formError || googleAuthError(searchParams.get('error'))}</AuthNotice>
               <AuthInput
                 label="Full name"
                 name="name"

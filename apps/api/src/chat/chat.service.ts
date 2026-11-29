@@ -34,6 +34,15 @@ import { estimateCostCents } from './pricing';
 import type { ChatStreamEvent } from './chat.types';
 import { UsageReservationService } from './usage-reservation.service';
 import { ChatAgentService } from './chat-agent.service';
+import {
+  assertCanShare,
+  assertShareExpiryAllowed,
+  organizationLinksOpen,
+  publicLinksOpen,
+  shareVisibility,
+  toPublicConversationView,
+  type ShareExpiryChoice,
+} from './sharing-policy';
 
 const TITLE_MAX_LENGTH = 60;
 const MAX_CONTEXT_CHARACTERS = 80_000;
@@ -540,7 +549,7 @@ export class ChatService {
       await tx.$executeRaw`
         SELECT set_config('app.organization_id', ${organizationId}, true)
       `;
-      return tx.message.create({
+      const created = await tx.message.create({
         data: {
           conversationId: target.conversationId,
           parentId: target.parentId,
@@ -549,6 +558,11 @@ export class ChatService {
         },
         select: { id: true },
       });
+      await tx.conversation.updateMany({
+        where: { id: target.conversationId, organizationId },
+        data: { lastActivityAt: new Date() },
+      });
+      return created;
     });
 
     yield* this.streamAssistantFromHistory(
@@ -617,16 +631,23 @@ export class ChatService {
     organizationId: string,
     userId: string,
     conversationId: string,
-    expiresIn?: '1h' | '24h' | '7d' | 'never',
+    expiresIn?: ShareExpiryChoice,
   ) {
     const conversation = await this.prisma.conversation.findFirst({
       where: { id: conversationId, organizationId, userId },
-      select: { id: true, shareToken: true },
+      select: { id: true, shareToken: true, isShared: true },
     });
     if (!conversation) throw new NotFoundException('Conversation not found');
 
-    const shareToken = conversation.shareToken ?? randomBytes(18).toString('hex');
-    return this.prisma.conversation.update({
+    const policy = await this.requireSharingPolicy(organizationId);
+    assertCanShare(policy.publicSharingPolicy);
+    assertShareExpiryAllowed(expiresIn, policy.publicShareMaxExpiry);
+
+    const newlyEnabled = !conversation.isShared || !conversation.shareToken;
+    const shareToken = newlyEnabled
+      ? randomBytes(18).toString('hex')
+      : conversation.shareToken;
+    const updated = await this.prisma.conversation.update({
       where: { id: conversationId },
       data: {
         isShared: true,
@@ -640,6 +661,23 @@ export class ChatService {
         shareExpiresAt: true,
       },
     });
+
+    await this.auditService.record({
+      organizationId,
+      actorId: userId,
+      action: 'conversation.shared',
+      details: {
+        conversationId,
+        policy: policy.publicSharingPolicy,
+        expiresAt: updated.shareExpiresAt?.toISOString() ?? null,
+        tokenRotated: newlyEnabled,
+      },
+    });
+
+    return {
+      ...updated,
+      visibility: shareVisibility(policy.publicSharingPolicy),
+    };
   }
 
   async unshareConversation(
@@ -649,18 +687,34 @@ export class ChatService {
   ) {
     const conversation = await this.prisma.conversation.findFirst({
       where: { id: conversationId, organizationId, userId },
-      select: { id: true },
+      select: { id: true, isShared: true },
     });
     if (!conversation) throw new NotFoundException('Conversation not found');
 
-    return this.prisma.conversation.update({
+    const updated = await this.prisma.conversation.update({
       where: { id: conversationId },
-      data: { isShared: false },
+      data: { isShared: false, shareToken: null, shareExpiresAt: null },
       select: { id: true, shareToken: true, isShared: true },
     });
+
+    if (conversation.isShared) {
+      await this.auditService.record({
+        organizationId,
+        actorId: userId,
+        action: 'conversation.unshared',
+        details: { conversationId },
+      });
+    }
+
+    return updated;
   }
 
   async getSharedConversation(organizationId: string, token: string) {
+    const policy = await this.requireSharingPolicy(organizationId);
+    if (!organizationLinksOpen(policy.publicSharingPolicy)) {
+      throw new NotFoundException('Shared conversation not found');
+    }
+
     const conversation = await this.prisma.conversation.findFirst({
       where: {
         shareToken: token,
@@ -674,7 +728,11 @@ export class ChatService {
     if (!conversation) {
       throw new NotFoundException('Shared conversation not found');
     }
-    return this.getConversation(organizationId, conversation.userId, conversation.id);
+    return this.getConversation(
+      organizationId,
+      conversation.userId,
+      conversation.id,
+    );
   }
 
   async getPublicConversation(token: string) {
@@ -690,11 +748,32 @@ export class ChatService {
     if (!conversation) {
       throw new NotFoundException('Shared conversation not found');
     }
-    return this.getConversation(
+
+    const policy = await this.requireSharingPolicy(conversation.organizationId);
+    if (!publicLinksOpen(policy.publicSharingPolicy)) {
+      throw new NotFoundException('Shared conversation not found');
+    }
+
+    const detail = await this.getConversation(
       conversation.organizationId,
       conversation.userId,
       conversation.id,
     );
+    return toPublicConversationView(detail);
+  }
+
+  private async requireSharingPolicy(organizationId: string) {
+    const organization = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: {
+        publicSharingPolicy: true,
+        publicShareMaxExpiry: true,
+      },
+    });
+    if (!organization) {
+      throw new NotFoundException('Organization not found');
+    }
+    return organization;
   }
 
   async selectMessageBranch(
@@ -896,9 +975,13 @@ export class ChatService {
       select: { id: true },
     });
 
-    await this.prisma.conversation.update({
-      where: { id: message.conversationId },
-      data: { activeLeafId: created.id, updatedAt: new Date() },
+    await this.prisma.conversation.updateMany({
+      where: { id: message.conversationId, organizationId },
+      data: {
+        activeLeafId: created.id,
+        updatedAt: new Date(),
+        lastActivityAt: new Date(),
+      },
     });
 
     return { ok: true, messageId: created.id };
@@ -1092,6 +1175,7 @@ export class ChatService {
           model,
           provider: providerKey.provider,
           updatedAt: new Date(),
+          lastActivityAt: new Date(),
         },
       });
 
@@ -1387,6 +1471,7 @@ export class ChatService {
             model,
             provider: providerKey.provider,
             updatedAt: new Date(),
+            lastActivityAt: new Date(),
             activeLeafId: assistant.id,
             ...(input.webSearch ? { webSearchEnabled: true } : {}),
           },
@@ -1737,6 +1822,7 @@ export class ChatService {
             model,
             provider: providerKey.provider,
             updatedAt: new Date(),
+            lastActivityAt: new Date(),
             activeLeafId: assistant.id,
           },
         });
@@ -2182,6 +2268,7 @@ export class ChatService {
         provider,
         model,
         folderId: resolvedFolderId,
+        lastActivityAt: new Date(),
       },
       select: {
         id: true,

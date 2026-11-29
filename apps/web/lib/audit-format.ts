@@ -14,6 +14,19 @@ const DETAIL_LABELS: Record<string, string> = {
   scope: 'Scope',
   model: 'Model',
   conversationId: 'Conversation ID',
+  policy: 'Sharing policy',
+  previousPolicy: 'Previous sharing policy',
+  maxExpiry: 'Maximum share expiry',
+  previousMaxExpiry: 'Previous maximum expiry',
+  expiresAt: 'Link expires',
+  conversationRetentionDays: 'Conversation retention',
+  fileRetentionDays: 'File retention',
+  previousConversationRetentionDays: 'Previous conversation retention',
+  previousFileRetentionDays: 'Previous file retention',
+  deletedAt: 'Deleted at',
+  count: 'Records deleted',
+  fileId: 'File ID',
+  tokenRotated: 'New share link',
   memoryId: 'Memory ID',
 };
 
@@ -35,6 +48,7 @@ export function formatAuditDetailValue(
   value: unknown,
 ): string | null {
   if (value === null) return 'No limit';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (typeof value !== 'string' && typeof value !== 'number') return null;
   if (key.toLowerCase().includes('cents') && typeof value === 'number') {
     return new Intl.NumberFormat(undefined, {

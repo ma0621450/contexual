@@ -5,12 +5,14 @@ import {
   HttpCode,
   Patch,
   Post,
+  Query,
   Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
+import { GoogleAuthService } from './google-auth.service';
 import { CurrentUser } from './decorators/current-user.decorator';
 import {
   ChangePasswordDto,
@@ -29,7 +31,10 @@ import type { AuthUser } from './auth.types';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly googleAuthService: GoogleAuthService,
+  ) {}
 
   private getRefreshTokenFromRequest(req: Request): string | undefined {
     const rawToken: unknown = req.cookies?.[REFRESH_TOKEN_COOKIE];
@@ -49,6 +54,21 @@ export class AuthController {
       res,
       clientIp(req),
     );
+  }
+
+  @Get('google')
+  beginGoogle(
+    @Query('from') from: string | undefined,
+    @Query('screen') screen: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    return this.googleAuthService.begin(res, from, screen, clientIp(req));
+  }
+
+  @Get('google/callback')
+  googleCallback(@Req() req: Request, @Res() res: Response) {
+    return this.googleAuthService.complete(req, res);
   }
 
   @Post('login')
