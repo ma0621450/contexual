@@ -13,7 +13,11 @@ import type { AuthUser } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ActiveOrg } from '../common/decorators/active-org.decorator';
-import { CreateMemoryDto, UpdateMemoryDto } from './dto/memories.dto';
+import {
+  CreateMemoryDto,
+  UpdateMemoryDto,
+  UpdateMemoryPreferencesDto,
+} from './dto/memories.dto';
 import { MemoriesService } from './memories.service';
 
 @Controller('memories')
@@ -24,6 +28,19 @@ export class MemoriesController {
   @Get()
   list(@ActiveOrg() organizationId: string, @CurrentUser() user: AuthUser) {
     return this.memoriesService.list(organizationId, user.id);
+  }
+
+  @Get('preferences')
+  getPreferences(@CurrentUser() user: AuthUser) {
+    return this.memoriesService.getPreferences(user.id);
+  }
+
+  @Patch('preferences')
+  updatePreferences(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpdateMemoryPreferencesDto,
+  ) {
+    return this.memoriesService.updatePreferences(user.id, dto);
   }
 
   @Post()

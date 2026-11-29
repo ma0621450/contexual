@@ -1,15 +1,21 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
+  Header,
   HttpCode,
   Patch,
   Post,
   Query,
   Req,
   Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { GoogleAuthService } from './google-auth.service';
@@ -28,6 +34,13 @@ import { LocalAuthGuard } from './guards/local-auth.guard';
 import { REFRESH_TOKEN_COOKIE } from './auth.types';
 import { clientIp } from '../config/trust-proxy';
 import type { AuthUser } from './auth.types';
+
+type UploadedFilePayload = {
+  originalname: string;
+  mimetype: string;
+  size: number;
+  buffer: Buffer;
+};
 
 @Controller('auth')
 export class AuthController {
@@ -127,6 +140,38 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   updateProfile(@CurrentUser() user: AuthUser, @Body() dto: UpdateProfileDto) {
     return this.authService.updateProfile(user, dto.name);
+  }
+
+  @Post('profile/avatar')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 2_000_000 } }),
+  )
+  updateAvatar(
+    @CurrentUser() user: AuthUser,
+    @UploadedFile() file?: UploadedFilePayload,
+  ) {
+    if (!file) throw new BadRequestException('Choose a profile photo');
+    return this.authService.updateAvatar(user, file);
+  }
+
+  @Delete('profile/avatar')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(200)
+  removeAvatar(@CurrentUser() user: AuthUser) {
+    return this.authService.removeAvatar(user);
+  }
+
+  @Get('profile/avatar')
+  @UseGuards(JwtAuthGuard)
+  @Header('Cache-Control', 'private, max-age=3600')
+  async getAvatar(
+    @CurrentUser() user: AuthUser,
+    @Res() res: Response,
+  ) {
+    const avatar = await this.authService.getAvatar(user);
+    res.setHeader('Content-Type', avatar.contentType);
+    res.send(avatar.body);
   }
 
   @Post('change-password')

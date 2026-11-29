@@ -177,12 +177,24 @@ export function MessageContent({
             content={segment.content}
             onOpenCanvas={
               onOpenCanvas
-                ? (language, code) => {
-                    if (!isPreviewableLanguage(language)) return;
+                ? (language, code, title) => {
+                    const normalized = language.toLowerCase();
+                    // Trust CodeScreen's buildCodePreview: html/css previews may
+                    // arrive as a combined HTML document even when the active tab
+                    // was Javascript.
+                    if (
+                      !isPreviewableLanguage(normalized) &&
+                      normalized !== 'html' &&
+                      normalized !== 'css' &&
+                      !title
+                    ) {
+                      return;
+                    }
                     onOpenCanvas({
-                      id: `inline-${index}-${language}-${code.length}`,
-                      title: `${language.toUpperCase()} preview`,
-                      language,
+                      id: `inline-${index}-${normalized}-${code.length}`,
+                      title:
+                        title ?? `${language.toUpperCase()} preview`,
+                      language: normalized || language,
                       content: code,
                     });
                   }

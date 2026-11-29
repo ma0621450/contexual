@@ -42,6 +42,12 @@ export class SendMessageDto {
   webSearch?: boolean;
 
   @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  mcpServerIds?: string[];
+
+  @IsOptional()
   @IsString()
   @IsIn(SUPPORTED_MODEL_IDS)
   compareModel?: string;
@@ -96,6 +102,12 @@ export class UpdateConversationDto {
   @IsOptional()
   @IsBoolean()
   webSearchEnabled?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  mcpServerIds?: string[];
 }
 
 export class CreateFolderDto {

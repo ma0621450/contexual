@@ -19,6 +19,11 @@ import {
   toGeminiTools,
   toOpenAiTools,
 } from './chat-tools';
+import {
+  getProviderDefinition,
+  isOpenAiCompatible,
+  resolveOpenAiCompatibleBaseUrl,
+} from './provider-registry';
 
 const PROVIDER_TIMEOUT_MS = 120_000;
 
@@ -67,22 +72,25 @@ export class AiProviderClient {
     apiKey: string,
     model: string,
     messages: ChatCompletionMessage[],
+    baseUrl?: string | null,
   ): Promise<ChatCompletionResult> {
-    switch (provider) {
-      case AiProvider.ANTHROPIC:
-        return this.createAnthropicCompletion(apiKey, model, messages);
-      case AiProvider.GOOGLE:
-        return this.createGeminiCompletion(apiKey, model, messages);
-      case AiProvider.XAI:
-        return this.openAiClient.createChatCompletion(
-          apiKey,
-          model,
-          messages,
-          'https://api.x.ai/v1',
-        );
-      default:
-        return this.openAiClient.createChatCompletion(apiKey, model, messages);
+    if (provider === AiProvider.ANTHROPIC) {
+      return this.createAnthropicCompletion(apiKey, model, messages);
     }
+    if (provider === AiProvider.GOOGLE) {
+      return this.createGeminiCompletion(apiKey, model, messages);
+    }
+    if (isOpenAiCompatible(provider)) {
+      const definition = getProviderDefinition(provider);
+      return this.openAiClient.createChatCompletion(
+        apiKey,
+        model,
+        messages,
+        resolveOpenAiCompatibleBaseUrl(provider, baseUrl),
+        definition.extraHeaders,
+      );
+    }
+    throw new BadRequestException(`Unsupported AI provider: ${provider}`);
   }
 
   completeWithTools(
@@ -92,49 +100,49 @@ export class AiProviderClient {
     messages: ChatCompletionMessage[],
     tools: AgentToolDefinition[],
     signal?: AbortSignal,
+    baseUrl?: string | null,
   ): Promise<ChatCompletionWithTools> {
     if (tools.length === 0) {
-      return this.createChatCompletion(provider, apiKey, model, messages).then(
-        (result) => ({ ...result, toolCalls: [] }),
-      );
+      return this.createChatCompletion(
+        provider,
+        apiKey,
+        model,
+        messages,
+        baseUrl,
+      ).then((result) => ({ ...result, toolCalls: [] }));
     }
 
-    switch (provider) {
-      case AiProvider.ANTHROPIC:
-        return this.completeAnthropicWithTools(
-          apiKey,
-          model,
-          messages,
-          tools,
-          signal,
-        );
-      case AiProvider.GOOGLE:
-        return this.completeGeminiWithTools(
-          apiKey,
-          model,
-          messages,
-          tools,
-          signal,
-        );
-      case AiProvider.XAI:
-        return this.openAiClient.createChatCompletionWithTools(
-          apiKey,
-          model,
-          messages,
-          toOpenAiTools(tools),
-          'https://api.x.ai/v1',
-          signal,
-        );
-      default:
-        return this.openAiClient.createChatCompletionWithTools(
-          apiKey,
-          model,
-          messages,
-          toOpenAiTools(tools),
-          undefined,
-          signal,
-        );
+    if (provider === AiProvider.ANTHROPIC) {
+      return this.completeAnthropicWithTools(
+        apiKey,
+        model,
+        messages,
+        tools,
+        signal,
+      );
     }
+    if (provider === AiProvider.GOOGLE) {
+      return this.completeGeminiWithTools(
+        apiKey,
+        model,
+        messages,
+        tools,
+        signal,
+      );
+    }
+    if (isOpenAiCompatible(provider)) {
+      const definition = getProviderDefinition(provider);
+      return this.openAiClient.createChatCompletionWithTools(
+        apiKey,
+        model,
+        messages,
+        toOpenAiTools(tools),
+        resolveOpenAiCompatibleBaseUrl(provider, baseUrl),
+        signal,
+        definition.extraHeaders,
+      );
+    }
+    throw new BadRequestException(`Unsupported AI provider: ${provider}`);
   }
 
   async *streamChatCompletion(
@@ -143,16 +151,17 @@ export class AiProviderClient {
     model: string,
     messages: ChatCompletionMessage[],
     signal?: AbortSignal,
+    baseUrl?: string | null,
   ): AsyncGenerator<OpenAiStreamPart> {
-    if (provider === AiProvider.OPENAI || provider === AiProvider.XAI) {
-      const baseUrl =
-        provider === AiProvider.XAI ? 'https://api.x.ai/v1' : undefined;
+    if (isOpenAiCompatible(provider)) {
+      const definition = getProviderDefinition(provider);
       yield* this.openAiClient.streamChatCompletion(
         apiKey,
         model,
         messages,
-        baseUrl,
+        resolveOpenAiCompatibleBaseUrl(provider, baseUrl),
         signal,
+        definition.extraHeaders,
       );
       return;
     }
@@ -162,7 +171,12 @@ export class AiProviderClient {
       return;
     }
 
-    yield* this.streamGeminiCompletion(apiKey, model, messages, signal);
+    if (provider === AiProvider.GOOGLE) {
+      yield* this.streamGeminiCompletion(apiKey, model, messages, signal);
+      return;
+    }
+
+    throw new BadRequestException(`Unsupported AI provider: ${provider}`);
   }
 
   private async *streamAnthropicCompletion(

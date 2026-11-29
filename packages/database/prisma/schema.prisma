@@ -30,6 +30,11 @@ enum AiProvider {
   ANTHROPIC
   GOOGLE
   XAI
+  GROQ
+  OPENROUTER
+  OLLAMA
+  DEEPSEEK
+  MISTRAL
 }
 
 enum MessageRole {
@@ -71,6 +76,34 @@ enum FileProcessingJobStatus {
   RETRY
   COMPLETED
   FAILED
+}
+
+enum ConnectorProvider {
+  GOOGLE_DRIVE
+}
+
+enum ConnectorScope {
+  ORGANIZATION
+  USER
+}
+
+enum ConnectorConnectionStatus {
+  ACTIVE
+  NEEDS_REAUTH
+  DISABLED
+}
+
+enum ConnectorSyncJobStatus {
+  PENDING
+  PROCESSING
+  RETRY
+  COMPLETED
+  FAILED
+}
+
+enum FileVisibility {
+  ORGANIZATION
+  USER
 }
 
 enum OrganizationType {
@@ -156,6 +189,10 @@ model User {
   name            String
   emailVerifiedAt DateTime?
   sessionVersion  Int       @default(0)
+  avatarStorageKey               String?
+  avatarContentType              String?
+  generateMemoryFromChats        Boolean @default(false)
+  includeSensitiveTopicsInMemory Boolean @default(false)
 
   emailVerificationOtpHash      String?
   emailVerificationOtpExpiresAt DateTime?
@@ -166,18 +203,22 @@ model User {
   activeOrganizationId String?
   activeOrganization   Organization? @relation("ActiveOrg", fields: [activeOrganizationId], references: [id], onDelete: SetNull)
 
-  memberships        Membership[]
-  conversations      Conversation[]
-  chatFolders        ChatFolder[]
-  memories           Memory[]
-  uploadedFiles      StoredFile[]
-  auditLogs          AuditLog[]                    @relation("AuditActor")
-  sentInvites        Invite[]                      @relation("InviteSender")
-  refreshTokens      RefreshToken[]
-  connectedProviders OrganizationProvider[]
-  impersonations     ImpersonationGrant[]          @relation("ImpersonationTarget")
-  exportJobs         OrganizationExportJob[]       @relation("ExportRequester")
-  deletionRequests   OrganizationDeletionRequest[] @relation("DeletionRequester")
+  memberships                   Membership[]
+  conversations                 Conversation[]
+  chatFolders                   ChatFolder[]
+  memories                      Memory[]
+  uploadedFiles                 StoredFile[]                    @relation("FileUploader")
+  ownedFiles                    StoredFile[]                    @relation("FileOwner")
+  auditLogs                     AuditLog[]                      @relation("AuditActor")
+  sentInvites                   Invite[]                        @relation("InviteSender")
+  refreshTokens                 RefreshToken[]
+  connectedProviders            OrganizationProvider[]
+  connectedMcpServers           OrganizationMcpServer[]
+  connectorConnections          ConnectorConnection[]           @relation("ConnectorConnectedBy")
+  ownedConnectorConnections     ConnectorConnection[]           @relation("ConnectorOwner")
+  impersonations                ImpersonationGrant[]            @relation("ImpersonationTarget")
+  exportJobs                    OrganizationExportJob[]         @relation("ExportRequester")
+  deletionRequests              OrganizationDeletionRequest[]   @relation("DeletionRequester")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -211,23 +252,26 @@ model Organization {
   stripeSubscriptionId String? @unique
   subscriptionStatus   String?
 
-  memberships         Membership[]
-  conversations       Conversation[]
-  chatFolders         ChatFolder[]
-  memories            Memory[]
-  files               StoredFile[]
-  invites             Invite[]
-  auditLogs           AuditLog[]
-  activeUsers         User[]                        @relation("ActiveOrg")
-  stripeEvents        StripeEvent[]
-  usageLogs           UsageLog[]
-  usageReservations   UsageReservation[]
-  fileProcessingJobs  FileProcessingJob[]
-  retentionJobs       DataRetentionJob[]
-  exportJobs          OrganizationExportJob[]
-  deletionRequests    OrganizationDeletionRequest[]
-  providers           OrganizationProvider[]
-  impersonationGrants ImpersonationGrant[]
+  memberships            Membership[]
+  conversations          Conversation[]
+  chatFolders            ChatFolder[]
+  memories               Memory[]
+  files                  StoredFile[]
+  invites                Invite[]
+  auditLogs              AuditLog[]
+  activeUsers            User[]                        @relation("ActiveOrg")
+  stripeEvents           StripeEvent[]
+  usageLogs              UsageLog[]
+  usageReservations      UsageReservation[]
+  fileProcessingJobs     FileProcessingJob[]
+  retentionJobs          DataRetentionJob[]
+  exportJobs             OrganizationExportJob[]
+  deletionRequests       OrganizationDeletionRequest[]
+  connectorConnections   ConnectorConnection[]
+  connectorSyncJobs      ConnectorSyncJob[]
+  providers              OrganizationProvider[]
+  mcpServers             OrganizationMcpServer[]
+  impersonationGrants    ImpersonationGrant[]
 
   storageBytesUsed BigInt @default(0)
   storedFileCount  Int    @default(0)
@@ -247,6 +291,8 @@ model OrganizationProvider {
   defaultModel     String
   /// Model IDs from the curated catalog that members may use for this provider.
   enabledModels    String[]   @default([])
+  /// Optional OpenAI-compatible API root (required for Ollama / custom hosts).
+  baseUrl          String?
   connectedById    String?
   connectedAt      DateTime   @default(now())
 
@@ -257,6 +303,36 @@ model OrganizationProvider {
   updatedAt DateTime @updatedAt
 
   @@unique([organizationId, provider])
+  @@index([organizationId])
+  @@index([connectedById])
+}
+
+/// Remote MCP server connection for an organization (Streamable HTTP / SSE).
+model OrganizationMcpServer {
+  id                String   @id @default(cuid())
+  organizationId    String
+  name              String
+  url               String
+  /// Encrypted JSON object of HTTP headers (e.g. Authorization).
+  headersCiphertext String?
+  headersIv         String?
+  enabled           Boolean  @default(true)
+  /// Empty means all discovered tools are available; otherwise an allowlist of tool names.
+  enabledTools      String[] @default([])
+  /// Cached listTools payload so chat turns do not rediscover on every message.
+  toolsCatalog      Json?
+  lastError         String?
+  lastConnectedAt   DateTime?
+  connectedById     String?
+  connectedAt       DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  connectedBy  User?        @relation(fields: [connectedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, name])
   @@index([organizationId])
   @@index([connectedById])
 }
@@ -355,6 +431,8 @@ model Conversation {
   shareExpiresAt   DateTime?
   activeLeafId     String?
   webSearchEnabled Boolean    @default(false)
+  /// MCP servers selected for this conversation's tool loop (empty = none).
+  mcpServerIds     String[]   @default([])
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -439,12 +517,20 @@ model StoredFile {
   failureMessage      String?
   extractedText       String?              @db.Text
   embedding           Json?
+  /// Org-shared library vs member-private (connector) files.
+  visibility          FileVisibility       @default(ORGANIZATION)
+  /// Required when visibility is USER; the only member who may list/search/attach.
+  ownerUserId         String?
+  sourceConnectionId  String?
 
-  organization  Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  uploadedBy    User                @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
-  attachments   MessageAttachment[]
-  processingJob FileProcessingJob?
-  folderLinks   ChatFolderFile[]
+  organization     Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  uploadedBy       User                 @relation("FileUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
+  ownerUser        User?                @relation("FileOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  sourceConnection ConnectorConnection? @relation(fields: [sourceConnectionId], references: [id], onDelete: SetNull)
+  attachments      MessageAttachment[]
+  processingJob    FileProcessingJob?
+  folderLinks      ChatFolderFile[]
+  connectorItems   ConnectorItem[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -452,6 +538,95 @@ model StoredFile {
   @@index([organizationId, createdAt])
   @@index([organizationId, uploadedById])
   @@index([organizationId, processingStatus])
+  @@index([organizationId, visibility, ownerUserId])
+  @@index([sourceConnectionId])
+}
+
+/// External knowledge source linked to an organization or a single member.
+model ConnectorConnection {
+  id                    String                    @id @default(cuid())
+  organizationId        String
+  /// Set when scope is USER; null for organization-scoped connections.
+  userId                String?
+  provider              ConnectorProvider
+  scope                 ConnectorScope
+  status                ConnectorConnectionStatus  @default(ACTIVE)
+  accessTokenCiphertext String
+  accessTokenIv         String
+  refreshTokenCiphertext String?
+  refreshTokenIv         String?
+  tokenExpiresAt        DateTime?
+  externalAccountId     String?
+  externalAccountEmail  String?
+  /// Selected folders and adapter-specific options (e.g. Drive folder ids).
+  config                Json?
+  syncCursor            String?
+  lastSyncedAt          DateTime?
+  lastError             String?
+  connectedById         String?
+  connectedAt           DateTime                  @default(now())
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?              @relation("ConnectorOwner", fields: [userId], references: [id], onDelete: Cascade)
+  connectedBy  User?              @relation("ConnectorConnectedBy", fields: [connectedById], references: [id], onDelete: SetNull)
+  syncJobs     ConnectorSyncJob[]
+  items        ConnectorItem[]
+  files        StoredFile[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId, provider])
+  @@index([organizationId, userId, provider])
+  @@index([connectedById])
+}
+
+model ConnectorSyncJob {
+  id               String                 @id @default(cuid())
+  connectionId     String
+  organizationId   String
+  status           ConnectorSyncJobStatus @default(PENDING)
+  attempts         Int                    @default(0)
+  maxAttempts      Int                    @default(5)
+  runAfter         DateTime               @default(now())
+  lockedAt         DateTime?
+  lockedBy         String?
+  lastErrorCode    String?
+  lastErrorMessage String?
+  completedAt      DateTime?
+
+  connection   ConnectorConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, runAfter])
+  @@index([organizationId, status, runAfter])
+  @@index([connectionId, status])
+  @@index([lockedAt])
+}
+
+model ConnectorItem {
+  id               String   @id @default(cuid())
+  connectionId     String
+  organizationId   String
+  externalId       String
+  externalRevision String?
+  name             String
+  mimeType         String?
+  storedFileId     String?
+  lastSeenAt       DateTime @default(now())
+
+  connection ConnectorConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  storedFile StoredFile?         @relation(fields: [storedFileId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([connectionId, externalId])
+  @@index([organizationId])
+  @@index([storedFileId])
 }
 
 model FileProcessingJob {

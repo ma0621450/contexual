@@ -130,7 +130,7 @@ function LoginForm() {
                 href="/forgot-password"
                 className="self-start text-[16px] text-sub underline decoration-from-font hover:text-soft"
               >
-                Forgot Password
+                Forgot Password?
               </AuthTextLink>
             </div>
             <AuthButton disabled={loading}>{loading ? 'Signing In…' : 'Sign In'}</AuthButton>

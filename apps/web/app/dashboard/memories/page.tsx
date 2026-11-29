@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { getCurrentUser, getMemories } from '@/lib/api/server';
+import { getCurrentUser, getMemories, getMemoryPreferences } from '@/lib/api/server';
 import { MemoriesClient } from './MemoriesClient';
 
 export default async function MemoriesPage() {
@@ -7,6 +7,15 @@ export default async function MemoriesPage() {
   if (!user) redirect('/login');
   if (!user.activeOrganizationId) redirect('/onboarding');
 
-  const memories = await getMemories();
-  return <MemoriesClient initialMemories={memories} isAdmin={user.role === 'ADMIN'} />;
+  const [memories, preferences] = await Promise.all([
+    getMemories(),
+    getMemoryPreferences(),
+  ]);
+  return (
+    <MemoriesClient
+      initialMemories={memories}
+      initialPreferences={preferences}
+      isAdmin={user.role === 'ADMIN'}
+    />
+  );
 }

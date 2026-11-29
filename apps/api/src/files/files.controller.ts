@@ -35,8 +35,11 @@ export class FilesController {
   constructor(private readonly filesService: FilesService) {}
 
   @Get()
-  list(@ActiveOrg() organizationId: string) {
-    return this.filesService.list(organizationId);
+  list(
+    @ActiveOrg() organizationId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.filesService.list(organizationId, user.id);
   }
 
   @Post('upload')
@@ -69,18 +72,24 @@ export class FilesController {
   }
 
   @Get(':id')
-  detail(@ActiveOrg() organizationId: string, @Param('id') fileId: string) {
-    return this.filesService.getDetail(organizationId, fileId);
+  detail(
+    @ActiveOrg() organizationId: string,
+    @CurrentUser() user: AuthUser,
+    @Param('id') fileId: string,
+  ) {
+    return this.filesService.getDetail(organizationId, user.id, fileId);
   }
 
   @Get(':id/download')
   async download(
     @ActiveOrg() organizationId: string,
+    @CurrentUser() user: AuthUser,
     @Param('id') fileId: string,
     @Res() res: Response,
   ) {
     const { file, body } = await this.filesService.download(
       organizationId,
+      user.id,
       fileId,
     );
     const mediaType = file.detectedMimeType ?? file.mimeType;

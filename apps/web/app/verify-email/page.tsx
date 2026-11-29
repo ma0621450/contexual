@@ -103,7 +103,7 @@ function VerifyEmailForm() {
           align="center"
           title={
             <>
-              We Sent You a Code <Emoji>✋</Emoji>
+              We sent you a code!
             </>
           }
           subtitle={

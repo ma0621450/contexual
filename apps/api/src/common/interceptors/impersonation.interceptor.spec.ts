@@ -59,8 +59,15 @@ describe('ImpersonationInterceptor', () => {
   it.each([
     ['POST', '/api/auth/change-password'],
     ['PATCH', '/api/auth/profile'],
+    ['POST', '/api/auth/profile/avatar'],
+    ['DELETE', '/api/auth/profile/avatar'],
     ['POST', '/api/providers'],
     ['DELETE', '/api/providers/OPENAI'],
+    ['POST', '/api/organizations/providers'],
+    ['DELETE', '/api/organizations/providers/OPENAI'],
+    ['POST', '/api/organizations/mcp-servers'],
+    ['PATCH', '/api/organizations/mcp-servers/srv-1'],
+    ['DELETE', '/api/organizations/mcp-servers/srv-1'],
     ['POST', '/api/billing/checkout'],
     ['DELETE', '/api/organizations/members/membership-1'],
     ['POST', '/api/onboarding/transfer-admin'],
@@ -72,6 +79,7 @@ describe('ImpersonationInterceptor', () => {
 
   it.each([
     ['GET', '/api/providers'],
+    ['GET', '/api/organizations/mcp-servers'],
     ['POST', '/api/chat/conversations'],
     ['GET', '/api/organizations/members'],
     ['POST', '/api/files/upload'],

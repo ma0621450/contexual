@@ -19,7 +19,13 @@ export type CurrentUser = {
     role: OrganizationRole;
     suspended: boolean;
   }[];
+  hasAvatar?: boolean;
   isImpersonated?: boolean;
+};
+
+export type MemoryPreferences = {
+  generateMemoryFromChats: boolean;
+  includeSensitiveTopicsInMemory: boolean;
 };
 
 export type TeamMember = {
@@ -61,12 +67,22 @@ export type OrganizationMembership = {
   suspended: boolean;
 };
 
-export type AiProviderId = 'OPENAI' | 'ANTHROPIC' | 'GOOGLE' | 'XAI';
+export type AiProviderId =
+  | 'OPENAI'
+  | 'ANTHROPIC'
+  | 'GOOGLE'
+  | 'XAI'
+  | 'GROQ'
+  | 'OPENROUTER'
+  | 'OLLAMA'
+  | 'DEEPSEEK'
+  | 'MISTRAL';
 
 export type ConnectedProvider = {
   provider: AiProviderId;
   defaultModel: string;
   enabledModels: string[];
+  baseUrl?: string | null;
   connectedAt: string;
   connectedByName: string | null;
 };
@@ -86,6 +102,47 @@ export type ProviderModel = {
   label: string;
   contextWindow: number;
   isDefault: boolean;
+};
+
+export type McpServerStatus = {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  enabledTools: string[];
+  toolCount?: number;
+  tools?: Array<{ name: string; description: string }>;
+  hasHeaders: boolean;
+  lastError: string | null;
+  lastConnectedAt: string | null;
+  connectedAt: string;
+  connectedByName: string | null;
+};
+
+export type McpServersResponse = {
+  servers: McpServerStatus[];
+};
+
+export type ConnectorConnectionStatus = {
+  id: string;
+  provider: 'GOOGLE_DRIVE';
+  scope: 'ORGANIZATION' | 'USER';
+  status: 'ACTIVE' | 'NEEDS_REAUTH' | 'DISABLED';
+  externalAccountEmail: string | null;
+  folders: Array<{ id: string; name: string }>;
+  lastSyncedAt: string | null;
+  lastError: string | null;
+  connectedAt: string;
+  connectedByName: string | null;
+  userId: string | null;
+  canManage: boolean;
+  pendingSync: boolean;
+};
+
+export type ConnectorsResponse = {
+  providers: string[];
+  googleConfigured: boolean;
+  connections: ConnectorConnectionStatus[];
 };
 
 export type ConversationSummary = {
@@ -144,6 +201,7 @@ export type ConversationDetail = {
   shareExpiresAt?: string | null;
   activeLeafId?: string | null;
   webSearchEnabled?: boolean;
+  mcpServerIds?: string[];
   isArchived?: boolean;
   messages: ChatMessage[];
 };
@@ -240,6 +298,9 @@ export type StoredFile = {
   failureCode: string | null;
   failureMessage: string | null;
   uploadedById: string;
+  visibility?: 'ORGANIZATION' | 'USER';
+  ownerUserId?: string | null;
+  sourceConnectionId?: string | null;
   uploadedBy?: {
     name: string;
     email: string;
@@ -362,6 +423,14 @@ export async function getProviderModels(): Promise<ProviderModel[]> {
   );
 }
 
+export async function getMcpServers(): Promise<McpServersResponse | null> {
+  return serverFetch<McpServersResponse>('/organizations/mcp-servers');
+}
+
+export async function getConnectors(): Promise<ConnectorsResponse | null> {
+  return serverFetch<ConnectorsResponse>('/connectors');
+}
+
 export async function getConversations(): Promise<ConversationSummary[]> {
   return (
     (await serverFetch<ConversationSummary[]>('/chat/conversations')) ?? []
@@ -402,6 +471,15 @@ export async function getPublicConversation(
 
 export async function getMemories(): Promise<MemoryItem[]> {
   return (await serverFetch<MemoryItem[]>('/memories')) ?? [];
+}
+
+export async function getMemoryPreferences(): Promise<MemoryPreferences> {
+  return (
+    (await serverFetch<MemoryPreferences>('/memories/preferences')) ?? {
+      generateMemoryFromChats: false,
+      includeSensitiveTopicsInMemory: false,
+    }
+  );
 }
 
 export async function getUsage(): Promise<UsageSummary | null> {

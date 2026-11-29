@@ -211,11 +211,66 @@
   }
 }
 
+/*
+ * Chrome paints autofill with !important. Keep these unlayered, paint a solid
+ * inset fill (#111 = auth bg-base), and re-assert via a short animation.
+ */
+@keyframes autofill-bg-reset {
+  from,
+  to {
+    color: #ffffff;
+    caret-color: #ffffff;
+    -webkit-text-fill-color: #ffffff;
+    background-color: #111111;
+    background-image: none;
+    box-shadow: 0 0 0 1000px #111111 inset;
+    -webkit-box-shadow: 0 0 0 1000px #111111 inset;
+  }
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active,
+textarea:-webkit-autofill,
+textarea:-webkit-autofill:hover,
+textarea:-webkit-autofill:focus,
+textarea:-webkit-autofill:active,
+select:-webkit-autofill,
+select:-webkit-autofill:hover,
+select:-webkit-autofill:focus,
+select:-webkit-autofill:active {
+  -webkit-text-fill-color: #ffffff !important;
+  caret-color: #ffffff !important;
+  color: #ffffff !important;
+  background-color: #111111 !important;
+  background-image: none !important;
+  box-shadow: 0 0 0 1000px #111111 inset !important;
+  -webkit-box-shadow: 0 0 0 1000px #111111 inset !important;
+  transition: background-color 99999s ease-in-out 0s;
+  animation: autofill-bg-reset 0s forwards;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
 @utility text-gradient-title {
   background-image: linear-gradient(90deg, #ffffff 0%, #303030 140.25%);
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
+}
+
+/* Auth titles: wrap only while the split layout squeezes the form column. */
+.auth-heading-title {
+  white-space: nowrap;
+}
+
+@media (min-width: 1024px) and (max-width: 1149.98px) {
+  .auth-heading-title {
+    white-space: normal;
+  }
 }
 
 /* Syntax highlighting tokens (highlight.js) mapped to the app theme. */

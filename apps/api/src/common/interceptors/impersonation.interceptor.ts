@@ -23,8 +23,20 @@ type DenyRule = { methods: string[]; pattern: RegExp };
 const DENY_RULES: DenyRule[] = [
   { methods: ['POST'], pattern: /^\/api\/auth\/change-password\/?$/ },
   { methods: ['PATCH'], pattern: /^\/api\/auth\/profile\/?$/ },
+  {
+    methods: ['POST', 'DELETE'],
+    pattern: /^\/api\/auth\/profile\/avatar\/?$/,
+  },
   { methods: ['POST'], pattern: /^\/api\/auth\/reset-password\/?$/ },
   { methods: ['POST', 'PATCH', 'DELETE'], pattern: /^\/api\/providers(\/|$)/ },
+  {
+    methods: ['POST', 'PATCH', 'DELETE'],
+    pattern: /^\/api\/organizations\/providers(\/|$)/,
+  },
+  {
+    methods: ['POST', 'PATCH', 'DELETE'],
+    pattern: /^\/api\/organizations\/mcp-servers(\/|$)/,
+  },
   { methods: ['POST'], pattern: /^\/api\/billing\/(checkout|portal)\/?$/ },
   { methods: ['PATCH'], pattern: /^\/api\/organizations\/plan\/?$/ },
   { methods: ['PATCH'], pattern: /^\/api\/organizations\/usage-limits\/?$/ },

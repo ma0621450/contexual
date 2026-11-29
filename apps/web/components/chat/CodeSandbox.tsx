@@ -110,7 +110,8 @@ export function CodeSandbox({
   const normalized = language.toLowerCase();
   const isPython = normalized === 'python' || normalized === 'py';
   const isJs = normalized === 'js' || normalized === 'javascript';
-  const runnable = isJs || isPython || normalized === 'html';
+  // HTML/CSS/SVG use the Preview action on the code screen instead of Run.
+  const runnable = isJs || isPython;
   const usesServer = isPython || isJs;
 
   const srcDoc = useMemo(() => {

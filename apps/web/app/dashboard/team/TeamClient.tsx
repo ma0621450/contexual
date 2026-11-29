@@ -42,7 +42,8 @@ type TeamClientProps = {
 type ConfirmAction =
   | { type: 'leave' }
   | { type: 'remove'; userId: string; name: string }
-  | { type: 'transfer'; userId: string; name: string };
+  | { type: 'transfer'; userId: string; name: string }
+  | { type: 'suspend'; userId: string; name: string; suspended: boolean };
 
 const PLAN_LABEL: Record<TeamOverview['planTier'], string> = {
   FREE: 'Free',
@@ -184,6 +185,30 @@ export function TeamClient({
     }
   }
 
+  async function handleToggleSuspend(userId: string, suspended: boolean) {
+    if (pendingAction) return;
+    setFormError('');
+    setNotice('');
+    setPendingAction(`suspend-${userId}`);
+    try {
+      const result = await apiFetch(`/organizations/members/${userId}/suspend`, {
+        method: 'PATCH',
+        body: JSON.stringify({ suspended: !suspended }),
+      });
+      if (!result.ok) {
+        setFormError(result.error);
+        return;
+      }
+      setConfirm(null);
+      setNotice(suspended ? 'Member reinstated.' : 'Member suspended.');
+      refresh();
+    } catch {
+      setFormError('Unable to update member access. Check your connection.');
+    } finally {
+      setPendingAction(null);
+    }
+  }
+
   async function copyInviteLink(token: string) {
     const link = `${window.location.origin}/onboarding?invite=${token}`;
     try {
@@ -233,6 +258,9 @@ export function TeamClient({
     if (confirm.type === 'leave') await leaveOrganization();
     if (confirm.type === 'remove') await handleRemoveMember(confirm.userId);
     if (confirm.type === 'transfer') await transferAdmin(confirm.userId);
+    if (confirm.type === 'suspend') {
+      await handleToggleSuspend(confirm.userId, confirm.suspended);
+    }
   }
 
   return (
@@ -427,6 +455,32 @@ export function TeamClient({
                       <Button
                         variant="ghost"
                         size="sm"
+                        className={
+                          member.suspended
+                            ? 'text-primary hover:bg-white/5 hover:text-white'
+                            : 'text-[#a1a1aa] hover:bg-white/5 hover:text-white'
+                        }
+                        onClick={() =>
+                          setConfirm({
+                            type: 'suspend',
+                            userId: member.userId,
+                            name: member.name,
+                            suspended: member.suspended,
+                          })
+                        }
+                        disabled={pendingAction === `suspend-${member.userId}`}
+                      >
+                        {pendingAction === `suspend-${member.userId}`
+                          ? member.suspended
+                            ? 'Reinstating…'
+                            : 'Suspending…'
+                          : member.suspended
+                            ? 'Reinstate'
+                            : 'Suspend'}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
                         className="text-[#a1a1aa] hover:bg-white/5 hover:text-white"
                         onClick={() =>
                           setConfirm({
@@ -525,16 +579,24 @@ export function TeamClient({
                 ? 'Leave organization?'
                 : confirm?.type === 'transfer'
                   ? 'Transfer admin access?'
-                  : 'Remove member?'}
+                  : confirm?.type === 'suspend'
+                    ? confirm.suspended
+                      ? 'Reinstate member?'
+                      : 'Suspend member?'
+                    : 'Remove member?'}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm?.type === 'leave'
                 ? 'You may lose access to this organization immediately.'
                 : confirm?.type === 'transfer'
                   ? `${confirm.name} will become the organization admin.`
-                  : confirm?.type === 'remove'
-                    ? `${confirm.name} will lose access to this organization.`
-                    : null}
+                  : confirm?.type === 'suspend'
+                    ? confirm.suspended
+                      ? `${confirm.name} will regain access to this organization.`
+                      : `${confirm.name} will lose access until reinstated.`
+                    : confirm?.type === 'remove'
+                      ? `${confirm.name} will lose access to this organization.`
+                      : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -552,7 +614,11 @@ export function TeamClient({
                 ? 'Leave'
                 : confirm?.type === 'transfer'
                   ? 'Transfer'
-                  : 'Remove'}
+                  : confirm?.type === 'suspend'
+                    ? confirm.suspended
+                      ? 'Reinstate'
+                      : 'Suspend'
+                    : 'Remove'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

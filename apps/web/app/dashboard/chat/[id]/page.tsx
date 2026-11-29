@@ -7,7 +7,7 @@ export default async function ChatConversationPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const { user, conversations, providerStatus, models, files, sharing } =
+  const { user, conversations, providerStatus, models, files, sharing, mcpServers } =
     await loadChatPageContext();
 
   return (
@@ -18,6 +18,7 @@ export default async function ChatConversationPage({
       defaultModel={providerStatus?.defaultModel ?? null}
       models={models}
       initialFiles={files}
+      mcpServers={mcpServers}
       isAdmin={user.role === 'ADMIN'}
       firstName={user.name?.trim().split(/\s+/)[0] || 'there'}
       initialConversationId={id}

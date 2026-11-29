@@ -53,3 +53,13 @@ export class UpdateMemoryDto {
   @IsBoolean()
   enabled?: boolean;
 }
+
+export class UpdateMemoryPreferencesDto {
+  @IsOptional()
+  @IsBoolean()
+  generateMemoryFromChats?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  includeSensitiveTopicsInMemory?: boolean;
+}

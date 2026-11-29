@@ -47,9 +47,9 @@ const CREATE_SEQUENCE = [
   'Hold Tight',
   'Creating Your Workspace..',
   'Signing You In',
-  'Welcome to Promplex 🎉',
+  'Welcome to Promplex',
 ];
-const JOIN_SEQUENCE = ['Hold Tight', 'Signing You In', 'Welcome to Promplex 🎉'];
+const JOIN_SEQUENCE = ['Hold Tight', 'Signing You In', 'Welcome to Promplex'];
 const REDIRECT_FOOTER = 'Redirecting You to the Dashboard';
 
 type OnboardingPageProps = {
@@ -432,7 +432,7 @@ export default function OnboardingPage({ currentUser }: OnboardingPageProps) {
           align="center"
           title={
             <>
-              Let&apos;s Get You Started <Emoji>🚀</Emoji>
+              Let&apos;s get you started
             </>
           }
           subtitle="Create a new workspace or join your team"

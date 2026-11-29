@@ -339,3 +339,62 @@ describe('ChatClient model catalog', () => {
     expect(model).toHaveValue('claude-default');
   });
 });
+
+describe('ChatClient MCP picker', () => {
+  it('lists connected MCP servers in the tools menu', async () => {
+    const user = userEvent.setup();
+    const { apiFetch } = await import('@/lib/api/client');
+    const playground = {
+      id: 'mcp-1',
+      name: 'Playground',
+      url: 'https://mcp.example.com',
+      enabled: true,
+      enabledTools: [] as string[],
+      toolCount: 4,
+      tools: [
+        { name: 'create_user_profile', description: 'Create profile' },
+        { name: 'process_order', description: 'Process order' },
+        { name: 'analyze_data', description: 'Analyze data' },
+        { name: 'configure_workflow', description: 'Configure workflow' },
+      ],
+      hasHeaders: false,
+      lastError: null,
+      lastConnectedAt: null,
+      connectedAt: new Date().toISOString(),
+      connectedByName: null,
+    };
+    vi.mocked(apiFetch).mockResolvedValue({
+      ok: true,
+      data: { servers: [playground] },
+    });
+
+    render(
+      <ChatClient
+        initialConversations={[]}
+        providerConnected
+        connectedProviders={[
+          {
+            provider: 'OPENAI',
+            defaultModel: 'gpt-configured',
+            enabledModels: ['gpt-default', 'gpt-configured'],
+          },
+        ]}
+        defaultModel="gpt-configured"
+        models={models}
+        initialFiles={[]}
+        mcpServers={[playground]}
+        isAdmin
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Chat tools' }));
+    expect(screen.getByText('MCP servers')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('menuitemcheckbox', { name: /Playground/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/create_user_profile, process_order/i),
+    ).toBeInTheDocument();
+  });
+});
+

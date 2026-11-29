@@ -1,7 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { parseMessageContent } from './parseMessageContent';
+import {
+  extractFakeToolTags,
+  parseMessageContent,
+} from './parseMessageContent';
 
 describe('parseMessageContent', () => {
+  it('turns invented <tool> dumps into clean tool chips', () => {
+    const content = [
+      '<tool> { "tool": "mcp_cmwvpdwpr0_add", "params": { "a": 458, "b": 762 } } </tool>',
+      'The sum of 458 + 762 is 1220.',
+    ].join('\n');
+
+    const segments = parseMessageContent(content);
+    expect(segments[0]).toMatchObject({
+      type: 'tool',
+      data: { title: 'add', status: 'done' },
+    });
+    const markdown = segments.find((segment) => segment.type === 'markdown');
+    expect(markdown?.type === 'markdown' && markdown.content).toContain(
+      'The sum of 458 + 762 is 1220.',
+    );
+    expect(markdown?.type === 'markdown' && markdown.content).not.toContain(
+      '<tool>',
+    );
+    expect(extractFakeToolTags(content).tools[0]?.title).toBe('add');
+  });
+
   it('extracts thinking, mcq, and canvas blocks', () => {
     const content = [
       '<thinking>',

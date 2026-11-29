@@ -124,8 +124,8 @@ export function DashboardShell({
             )}
           >
             <Link
-              href="/dashboard"
-              aria-label="Overview"
+              href="/dashboard/chat"
+              aria-label="Home"
               className={cn('inline-flex', focusRing, 'rounded-md')}
               onClick={() => setMobileOpen(false)}
             >

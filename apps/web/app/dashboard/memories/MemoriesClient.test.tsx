@@ -25,13 +25,24 @@ function memory(overrides: Partial<MemoryItem> = {}): MemoryItem {
   };
 }
 
+const defaultPreferences = {
+  generateMemoryFromChats: false,
+  includeSensitiveTopicsInMemory: false,
+};
+
 describe('MemoriesClient', () => {
   beforeEach(() => {
     apiFetch.mockReset();
   });
 
   it('shows an empty library without sample memories', () => {
-    render(<MemoriesClient isAdmin={false} initialMemories={[]} />);
+    render(
+      <MemoriesClient
+        isAdmin={false}
+        initialMemories={[]}
+        initialPreferences={defaultPreferences}
+      />,
+    );
 
     expect(screen.getByRole('heading', { name: 'Memories' })).toBeInTheDocument();
     expect(screen.getAllByText('No memories yet')).toHaveLength(2);
@@ -41,7 +52,13 @@ describe('MemoriesClient', () => {
   it('creates a personal memory and lists it', async () => {
     const user = userEvent.setup();
     apiFetch.mockResolvedValue({ ok: true, data: memory() });
-    render(<MemoriesClient isAdmin={false} initialMemories={[]} />);
+    render(
+      <MemoriesClient
+        isAdmin={false}
+        initialMemories={[]}
+        initialPreferences={defaultPreferences}
+      />,
+    );
 
     await user.click(screen.getByRole('button', { name: 'Add memory' }));
     await user.type(screen.getByLabelText('Title'), 'Preferred stack');
@@ -69,7 +86,13 @@ describe('MemoriesClient', () => {
       ok: true,
       data: memory({ enabled: false }),
     });
-    render(<MemoriesClient isAdmin initialMemories={[memory()]} />);
+    render(
+      <MemoriesClient
+        isAdmin
+        initialMemories={[memory()]}
+        initialPreferences={defaultPreferences}
+      />,
+    );
 
     await user.click(screen.getByRole('button', { name: 'Open Preferred stack' }));
     await user.click(
@@ -82,17 +105,30 @@ describe('MemoriesClient', () => {
     });
   });
 
-  it('does not save the chat-generation preference', async () => {
+  it('saves the chat-generation preference', async () => {
     const user = userEvent.setup();
-    render(<MemoriesClient isAdmin={false} initialMemories={[]} />);
+    apiFetch.mockResolvedValue({
+      ok: true,
+      data: {
+        generateMemoryFromChats: true,
+        includeSensitiveTopicsInMemory: false,
+      },
+    });
+    render(
+      <MemoriesClient
+        isAdmin={false}
+        initialMemories={[]}
+        initialPreferences={defaultPreferences}
+      />,
+    );
 
     await user.click(
       screen.getByRole('switch', { name: 'Generate memory from chats' }),
     );
 
-    expect(
-      screen.getByText('This preference is not saved. Promplex does not store it yet.'),
-    ).toBeInTheDocument();
-    expect(apiFetch).not.toHaveBeenCalled();
+    expect(apiFetch).toHaveBeenCalledWith('/memories/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify({ generateMemoryFromChats: true }),
+    });
   });
 });

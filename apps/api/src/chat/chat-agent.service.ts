@@ -5,8 +5,15 @@ import { WebSearchService } from './web-search.service';
 import { FilesService } from '../files/files.service';
 import { AiProviderClient } from './ai-provider.client';
 import { ProvidersService } from '../providers/providers.service';
+import { McpService, type McpToolBinding } from '../mcp/mcp.service';
 import type { ChatCompletionMessage } from './openai.client';
-import { toolsForTurn, type AgentToolName } from './chat-tools';
+import {
+  isBuiltinAgentTool,
+  toolsForTurn,
+  type AgentToolDefinition,
+  type AgentToolName,
+  type BuiltinAgentToolName,
+} from './chat-tools';
 import { planAgentTools } from './chat-agent.plan';
 
 export { planAgentTools } from './chat-agent.plan';
@@ -20,16 +27,20 @@ export class ChatAgentService {
     private readonly filesService: FilesService,
     private readonly aiProvider: AiProviderClient,
     private readonly providersService: ProvidersService,
+    private readonly mcpService: McpService,
   ) {}
 
   async collectContext(input: {
     query: string;
     organizationId: string;
+    userId: string;
     webSearch: boolean;
+    mcpServerIds?: string[];
     folderFileIds?: string[];
     provider: AiProvider;
     apiKey: string;
     model: string;
+    baseUrl?: string | null;
     signal?: AbortSignal;
   }): Promise<{
     context: string;
@@ -37,27 +48,137 @@ export class ChatAgentService {
     webSearchActive: boolean;
     hadResults: boolean;
   }> {
+    const mcpRequested = (input.mcpServerIds?.length ?? 0) > 0;
     try {
       return await this.collectWithNativeTools(input);
-    } catch {
-      return this.collectHeuristicContext(input);
+    } catch (error) {
+      const heuristic = await this.collectHeuristicContext(input);
+      if (mcpRequested) {
+        const detail =
+          error instanceof Error
+            ? error.message.slice(0, 160)
+            : 'Tool loop failed';
+        heuristic.events.unshift({
+          type: 'tool',
+          title: 'MCP tools',
+          status: 'error',
+          detail,
+        });
+      }
+      return heuristic;
     }
   }
 
   private async collectWithNativeTools(input: {
     query: string;
     organizationId: string;
+    userId: string;
     webSearch: boolean;
+    mcpServerIds?: string[];
     folderFileIds?: string[];
     provider: AiProvider;
     apiKey: string;
     model: string;
+    baseUrl?: string | null;
     signal?: AbortSignal;
   }) {
     const events: ChatStreamEvent[] = [];
+    const mcp = await this.mcpService.getAgentTools(
+      input.organizationId,
+      input.mcpServerIds ?? [],
+    );
+
+    for (const error of mcp.errors) {
+      events.push({
+        type: 'tool',
+        title: `MCP: ${error.serverName}`,
+        status: 'error',
+        detail: error.message.slice(0, 160),
+      });
+    }
+
+    if (mcp.tools.length > 0) {
+      events.push({
+        type: 'tool',
+        title: 'MCP tools ready',
+        status: 'done',
+        detail: `${mcp.tools.length} tool${mcp.tools.length === 1 ? '' : 's'} available`,
+      });
+    } else if ((input.mcpServerIds?.length ?? 0) > 0 && mcp.errors.length === 0) {
+      events.push({
+        type: 'tool',
+        title: 'MCP tools',
+        status: 'error',
+        detail: 'Selected servers produced no usable tools',
+      });
+    }
+
+    const builtinTools = toolsForTurn(input.webSearch);
+    const toolsWithMcp: AgentToolDefinition[] = [
+      ...builtinTools,
+      ...mcp.tools,
+    ];
+
+    try {
+      const result = await this.runToolLoop(
+        input,
+        toolsWithMcp,
+        mcp.bindings,
+        events,
+      );
+      if (mcp.tools.length > 0) {
+        const inventory = this.mcpInventoryContext(mcp.tools);
+        return {
+          ...result,
+          context: [inventory, result.context].filter(Boolean).join('\n\n'),
+          hadResults: true,
+        };
+      }
+      return result;
+    } catch (error) {
+      if (mcp.tools.length === 0) throw error;
+      events.push({
+        type: 'tool',
+        title: 'MCP tools',
+        status: 'error',
+        detail: `Provider rejected MCP tool schemas; retrying without them. ${
+          error instanceof Error ? error.message.slice(0, 100) : ''
+        }`.trim(),
+      });
+      return this.runToolLoop(input, builtinTools, new Map(), events);
+    }
+  }
+
+  private async runToolLoop(
+    input: {
+      query: string;
+      organizationId: string;
+      userId: string;
+      webSearch: boolean;
+      folderFileIds?: string[];
+      provider: AiProvider;
+      apiKey: string;
+      model: string;
+      baseUrl?: string | null;
+      signal?: AbortSignal;
+    },
+    tools: AgentToolDefinition[],
+    mcpBindings: Map<string, McpToolBinding>,
+    seedEvents: ChatStreamEvent[],
+  ) {
+    const events = [...seedEvents];
     const parts: string[] = [];
     let hadResults = false;
-    const tools = toolsForTurn(input.webSearch);
+    const mcpSummary =
+      tools.filter((tool) => String(tool.name).startsWith('mcp_')).length > 0
+        ? [
+            'External MCP tools are available via the native tool-calling API only.',
+            'When the user asks what MCP tools/capabilities are available, answer from the tool list without calling search_files.',
+            'Prefer MCP tools when the user asks for data those tools provide.',
+            'Never print <tool> tags, JSON tool envelopes, or internal tool ids in your reply text.',
+          ].join(' ')
+        : '';
+
     const messages: ChatCompletionMessage[] = [
       {
         role: 'system',
@@ -67,8 +188,11 @@ export class ChatAgentService {
             ? 'Use web_search and read_url for live or URL-specific facts. You may search again with a better query if the first results are weak.'
             : 'Do not claim to have searched the live web. You may search workspace files.',
           'Use search_files when the question may be answered by uploaded workspace documents.',
+          mcpSummary,
           'If no tool is needed, reply with a short OK and no tool calls so the main model can answer.',
-        ].join(' '),
+        ]
+          .filter(Boolean)
+          .join(' '),
       },
       { role: 'user', content: input.query },
     ];
@@ -88,6 +212,7 @@ export class ChatAgentService {
         messages,
         tools,
         input.signal,
+        input.baseUrl,
       );
       if (!decision.toolCalls.length) break;
 
@@ -103,11 +228,16 @@ export class ChatAgentService {
           call.arguments,
           input,
           embeddingKey,
+          mcpBindings,
         );
         events.push(...executed.events);
         if (executed.text) {
           parts.push(executed.text);
-          resultTexts.push(`${call.name}: ${executed.text}`);
+          const binding = mcpBindings.get(call.name);
+          const label = binding
+            ? `${binding.serverName} · ${binding.toolName}`
+            : call.name;
+          resultTexts.push(`${label}: ${executed.text}`);
           hadResults = executed.hadResults || hadResults;
         }
       }
@@ -123,6 +253,32 @@ export class ChatAgentService {
       webSearchActive: input.webSearch,
       hadResults,
     };
+  }
+
+  private mcpInventoryContext(tools: AgentToolDefinition[]): string {
+    return [
+      'External MCP capabilities available this turn (already wired in the product UI—do not invent tool-call markup in your answer):',
+      ...tools.map((tool) => {
+        const label = this.friendlyMcpLabel(String(tool.name), tool.description);
+        const required = tool.parameters.required?.length
+          ? ` Required inputs: ${tool.parameters.required.join(', ')}.`
+          : '';
+        return `- ${label}.${required}`;
+      }),
+    ].join('\n');
+  }
+
+  private friendlyMcpLabel(agentName: string, description: string): string {
+    const mcpMatch = /^\[MCP:\s*([^\]]+)\]\s*(.*)$/i.exec(description.trim());
+    if (mcpMatch) {
+      const server = mcpMatch[1]?.trim() || 'MCP';
+      const detail = mcpMatch[2]?.trim();
+      const shortName = agentName.replace(/^mcp_[a-z0-9]+_/i, '');
+      return detail
+        ? `${server} · ${shortName}: ${detail}`
+        : `${server} · ${shortName}`;
+    }
+    return agentName.replace(/^mcp_[a-z0-9]+_/i, '') || agentName;
   }
 
   private async embeddingKey(
@@ -143,6 +299,81 @@ export class ChatAgentService {
     args: Record<string, unknown>,
     input: {
       organizationId: string;
+      userId: string;
+      folderFileIds?: string[];
+    },
+    embeddingKey?: string,
+    mcpBindings: Map<string, McpToolBinding> = new Map(),
+  ): Promise<{
+    events: ChatStreamEvent[];
+    text: string;
+    hadResults: boolean;
+  }> {
+    const mcpBinding = mcpBindings.get(name);
+    if (mcpBinding) {
+      return this.executeMcpTool(mcpBinding, args);
+    }
+
+    if (!isBuiltinAgentTool(name)) {
+      return {
+        events: [],
+        text: `Unknown tool ${name}`,
+        hadResults: false,
+      };
+    }
+
+    return this.executeBuiltinTool(name, args, input, embeddingKey);
+  }
+
+  private async executeMcpTool(
+    binding: McpToolBinding,
+    args: Record<string, unknown>,
+  ) {
+    const title = `${binding.serverName}: ${binding.toolName}`;
+    const events: ChatStreamEvent[] = [
+      {
+        type: 'tool',
+        title,
+        status: 'running',
+        detail: binding.toolName.slice(0, 80),
+      },
+    ];
+    try {
+      const result = await this.mcpService.executeBoundTool(binding, args);
+      events.push({
+        type: 'tool',
+        title,
+        status: result.isError ? 'error' : 'done',
+        detail: binding.serverName.slice(0, 80),
+      });
+      return {
+        events,
+        text: result.text || '(empty MCP result)',
+        hadResults: !result.isError && Boolean(result.text),
+      };
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'MCP tool failed';
+      events.push({
+        type: 'tool',
+        title,
+        status: 'error',
+        detail: message.slice(0, 120),
+      });
+      return {
+        events,
+        text: `MCP tool ${binding.toolName} failed: ${message}`,
+        hadResults: false,
+      };
+    }
+  }
+
+  private async executeBuiltinTool(
+    name: BuiltinAgentToolName,
+    args: Record<string, unknown>,
+    input: {
+      organizationId: string;
+      userId: string;
       folderFileIds?: string[];
     },
     embeddingKey?: string,
@@ -151,14 +382,6 @@ export class ChatAgentService {
     text: string;
     hadResults: boolean;
   }> {
-    if (name !== 'web_search' && name !== 'read_url' && name !== 'search_files') {
-      return {
-        events: [],
-        text: `Unknown tool ${name}`,
-        hadResults: false,
-      };
-    }
-
     if (name === 'web_search') {
       const query = String(args.query ?? '').trim();
       const events: ChatStreamEvent[] = [
@@ -217,7 +440,9 @@ export class ChatAgentService {
         });
         return {
           events,
-          text: body ? `Full page text from ${url}:\n${body}` : `Could not read ${url}`,
+          text: body
+            ? `Full page text from ${url}:\n${body}`
+            : `Could not read ${url}`,
           hadResults: Boolean(body),
         };
       } catch {
@@ -243,6 +468,7 @@ export class ChatAgentService {
     const fileHits = query
       ? await this.filesService.searchWorkspaceFiles(
           input.organizationId,
+          input.userId,
           query,
           5,
           input.folderFileIds?.length ? input.folderFileIds : undefined,
@@ -275,6 +501,7 @@ export class ChatAgentService {
   private async collectHeuristicContext(input: {
     query: string;
     organizationId: string;
+    userId: string;
     webSearch: boolean;
     folderFileIds?: string[];
   }) {

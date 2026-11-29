@@ -37,7 +37,7 @@ export function AuthHeading({
         align === 'center' ? 'items-center text-center' : 'items-start',
       )}
     >
-      <h1 className="text-gradient-title text-[39px] font-normal tracking-[-1.56px] sm:whitespace-nowrap">
+      <h1 className="auth-heading-title text-gradient-title text-[39px] font-normal tracking-[-1.56px]">
         {title}
       </h1>
       {subtitle ? <p className="text-[16px] text-sub">{subtitle}</p> : null}

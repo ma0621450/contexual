@@ -63,6 +63,7 @@ export class OpenAiClient {
     baseUrl = 'https://api.openai.com/v1',
     signal?: AbortSignal,
     tools?: unknown[],
+    extraHeaders?: Record<string, string>,
   ): Promise<Response> {
     let response: Response;
 
@@ -72,6 +73,7 @@ export class OpenAiClient {
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
+          ...extraHeaders,
         },
         body: JSON.stringify({
           model,
@@ -88,7 +90,7 @@ export class OpenAiClient {
       });
     } catch {
       throw new ServiceUnavailableException(
-        'Could not reach OpenAI. Please try again shortly.',
+        'Could not reach the AI provider. Please try again shortly.',
       );
     }
 
@@ -96,17 +98,17 @@ export class OpenAiClient {
   }
 
   private handleErrorResponse(response: Response, body: OpenAiResponse): never {
-    const message = body.error?.message ?? 'OpenAI request failed';
+    const message = body.error?.message ?? 'AI provider request failed';
 
     if (response.status === 401) {
       throw new BadRequestException(
-        'The stored OpenAI API key was rejected. Please reconnect the provider.',
+        'The stored provider API key was rejected. Please reconnect the provider.',
       );
     }
 
     if (response.status === 429) {
       throw new ServiceUnavailableException(
-        'OpenAI rate limit or quota reached. Try again later.',
+        'Provider rate limit or quota reached. Try again later.',
       );
     }
 
@@ -118,6 +120,7 @@ export class OpenAiClient {
     model: string,
     messages: ChatCompletionMessage[],
     baseUrl?: string,
+    extraHeaders?: Record<string, string>,
   ): Promise<ChatCompletionResult> {
     const response = await this.requestCompletion(
       apiKey,
@@ -125,6 +128,9 @@ export class OpenAiClient {
       messages,
       false,
       baseUrl,
+      undefined,
+      undefined,
+      extraHeaders,
     );
     const body = (await response.json().catch(() => ({}))) as OpenAiResponse;
 
@@ -135,7 +141,7 @@ export class OpenAiClient {
     const content = body.choices?.[0]?.message?.content;
 
     if (typeof content !== 'string') {
-      throw new BadGatewayException('OpenAI returned an empty response');
+      throw new BadGatewayException('AI provider returned an empty response');
     }
 
     return {
@@ -152,6 +158,7 @@ export class OpenAiClient {
     tools: unknown[],
     baseUrl?: string,
     signal?: AbortSignal,
+    extraHeaders?: Record<string, string>,
   ): Promise<ChatCompletionWithTools> {
     const response = await this.requestCompletion(
       apiKey,
@@ -161,6 +168,7 @@ export class OpenAiClient {
       baseUrl,
       signal,
       tools,
+      extraHeaders,
     );
     const body = (await response.json().catch(() => ({}))) as OpenAiResponse;
 
@@ -200,6 +208,7 @@ export class OpenAiClient {
     messages: ChatCompletionMessage[],
     baseUrl?: string,
     signal?: AbortSignal,
+    extraHeaders?: Record<string, string>,
   ): AsyncGenerator<OpenAiStreamPart> {
     const response = await this.requestCompletion(
       apiKey,
@@ -208,6 +217,8 @@ export class OpenAiClient {
       true,
       baseUrl,
       signal,
+      undefined,
+      extraHeaders,
     );
 
     if (!response.ok) {

@@ -9,11 +9,19 @@
   transfer, member and organization usage limits, member self-usage, and
   suspension. Suspended memberships are rejected server-side and isolated in
   the dashboard instead of receiving normal workspace access.
-- Chat supports OpenAI, Anthropic, Google Gemini, and xAI. All four paths use
-  true upstream streaming rather than buffering a completed response. The
-  server `MODEL_CATALOG` is the authoritative allowlist and metadata source.
+- Chat supports OpenAI, Anthropic, Google Gemini, xAI, Groq, OpenRouter, Ollama,
+  DeepSeek, and Mistral. OpenAI-compatible providers share `OpenAiClient` via
+  `provider-registry.ts`. All paths use true upstream streaming rather than
+  buffering a completed response. The server `MODEL_CATALOG` is the
+  authoritative allowlist and metadata source.
   Usage reservation/finalization, context truncation, memories, archive, and
   `READY` file attachments remain integrated.
+- Organization admins can connect remote MCP (Model Context Protocol) servers
+  under `/dashboard/mcp`. Endpoints use Streamable HTTP with SSE fallback;
+  optional headers are encrypted like provider keys. Tool catalogs are cached
+  on connect/test. In chat, members pick servers per conversation; schemas are
+  sanitized for provider tool-calling, load failures surface as tool events,
+  and an MCP inventory is injected into context for capability questions.
 - The organization file library supports TXT, Markdown, CSV, JSON, PDF, and
   DOCX based on content sniffing rather than the browser MIME claim. Uploads are
   quota-reserved and stored under quarantine. A dedicated worker claims jobs
@@ -127,7 +135,8 @@ encryption, HTTPS web-origin, Resend, durable S3, and ClamAV configuration. See
 
 External account-owned setup is still required:
 
-- AI providers: real OpenAI, Anthropic, Gemini, and/or xAI credentials,
+- AI providers: real OpenAI, Anthropic, Gemini, xAI, Groq, OpenRouter, Ollama,
+  DeepSeek, and/or Mistral credentials,
   connected per organization;
 - Stripe: secret key, webhook secret, and recurring Price IDs if billing is
   enabled;

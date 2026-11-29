@@ -302,6 +302,7 @@ export async function updateConversation(
     pinned?: boolean;
     instructions?: string | null;
     webSearchEnabled?: boolean;
+    mcpServerIds?: string[];
   },
 ) {
   return apiFetch<{
@@ -312,6 +313,7 @@ export async function updateConversation(
     pinnedAt?: string | null;
     instructions?: string | null;
     webSearchEnabled?: boolean;
+    mcpServerIds?: string[];
   }>(`/chat/conversations/${id}`, {
     method: 'PATCH',
     body: JSON.stringify(data),
@@ -486,6 +488,7 @@ export async function streamChat(
     model?: string;
     attachmentIds?: string[];
     webSearch?: boolean;
+    mcpServerIds?: string[];
     compareModel?: string;
     parentMessageId?: string;
     folderId?: string;

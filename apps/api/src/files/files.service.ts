@@ -9,7 +9,9 @@ import {
 import {
   FileProcessingJobStatus,
   FileProcessingStatus,
+  FileVisibility,
   MembershipRole,
+  type Prisma,
 } from '@contexual/database';
 import type { AuthUser } from '../auth/auth.types';
 import { getActiveMembership } from '../auth/auth.types';
@@ -18,6 +20,30 @@ import { getPlanLimits } from '../organizations/plan-limits';
 import { sniffFileContent } from './content-sniffer';
 import { StorageService } from './storage.service';
 
+const fileListSelect = {
+  id: true,
+  filename: true,
+  mimeType: true,
+  detectedMimeType: true,
+  sizeBytes: true,
+  processingStatus: true,
+  scanBypassed: true,
+  failureCode: true,
+  failureMessage: true,
+  uploadedById: true,
+  visibility: true,
+  ownerUserId: true,
+  sourceConnectionId: true,
+  uploadedBy: {
+    select: {
+      name: true,
+      email: true,
+    },
+  },
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
 @Injectable()
 export class FilesService {
   constructor(
@@ -25,30 +51,25 @@ export class FilesService {
     private readonly storage: StorageService,
   ) {}
 
-  list(organizationId: string) {
+  /** Org-shared files plus the caller's private (USER) files. */
+  visibleToUserWhere(
+    organizationId: string,
+    userId: string,
+  ): Prisma.StoredFileWhereInput {
+    return {
+      organizationId,
+      OR: [
+        { visibility: FileVisibility.ORGANIZATION },
+        { visibility: FileVisibility.USER, ownerUserId: userId },
+      ],
+    };
+  }
+
+  list(organizationId: string, userId: string) {
     return this.prisma.withTenant(organizationId, (tx) =>
       tx.storedFile.findMany({
-        where: { organizationId },
-        select: {
-          id: true,
-          filename: true,
-          mimeType: true,
-          detectedMimeType: true,
-          sizeBytes: true,
-          processingStatus: true,
-          scanBypassed: true,
-          failureCode: true,
-          failureMessage: true,
-          uploadedById: true,
-          uploadedBy: {
-            select: {
-              name: true,
-              email: true,
-            },
-          },
-          createdAt: true,
-          updatedAt: true,
-        },
+        where: this.visibleToUserWhere(organizationId, userId),
+        select: fileListSelect,
         orderBy: { createdAt: 'desc' },
         take: 100,
       }),
@@ -64,6 +85,13 @@ export class FilesService {
       size: number;
       buffer: Buffer;
     },
+    options?: {
+      visibility?: FileVisibility;
+      ownerUserId?: string | null;
+      sourceConnectionId?: string | null;
+      /** Replace an existing StoredFile row (connector re-sync). */
+      replaceFileId?: string;
+    },
   ) {
     const sizeBytes = file.buffer.length;
     const sniffed = sniffFileContent(file.buffer);
@@ -71,6 +99,14 @@ export class FilesService {
       throw new BadRequestException(
         'Unsupported file content. Upload PNG, JPEG, GIF, WEBP, TXT, Markdown, CSV, JSON, PDF, or DOCX files.',
       );
+    }
+    const visibility = options?.visibility ?? FileVisibility.ORGANIZATION;
+    const ownerUserId =
+      visibility === FileVisibility.USER
+        ? (options?.ownerUserId ?? userId)
+        : null;
+    if (visibility === FileVisibility.USER && !ownerUserId) {
+      throw new BadRequestException('Private files require an owner');
     }
     const organization = await this.prisma.organization.findUnique({
       where: { id: organizationId },
@@ -94,13 +130,30 @@ export class FilesService {
 
     try {
       return await this.prisma.withTenant(organizationId, async (tx) => {
+        let releasedBytes = 0n;
+        let releasedCount = 0;
+        if (options?.replaceFileId) {
+          const existing = await tx.storedFile.findFirst({
+            where: { id: options.replaceFileId, organizationId },
+            select: { id: true, sizeBytes: true, storageKey: true },
+          });
+          if (existing) {
+            releasedBytes = BigInt(existing.sizeBytes);
+            releasedCount = 1;
+            await tx.storedFile.delete({ where: { id: existing.id } });
+            await this.storage.remove(existing.storageKey).catch(() => undefined);
+          }
+        }
+
         const quotaReserved = await tx.$executeRaw`
           UPDATE "Organization"
-          SET "storageBytesUsed" = "storageBytesUsed" + ${BigInt(sizeBytes)},
-              "storedFileCount" = "storedFileCount" + 1
+          SET "storageBytesUsed" = "storageBytesUsed" - ${releasedBytes} + ${BigInt(sizeBytes)},
+              "storedFileCount" = "storedFileCount" - ${releasedCount} + 1
           WHERE "id" = ${organizationId}
-            AND "storageBytesUsed" + ${BigInt(sizeBytes)} <= ${BigInt(limits.maxStorageBytes)}
-            AND "storedFileCount" + 1 <= ${limits.maxStoredFiles}
+            AND "storageBytesUsed" - ${releasedBytes} + ${BigInt(sizeBytes)} <= ${BigInt(limits.maxStorageBytes)}
+            AND "storedFileCount" - ${releasedCount} + 1 <= ${limits.maxStoredFiles}
+            AND "storageBytesUsed" - ${releasedBytes} + ${BigInt(sizeBytes)} >= 0
+            AND "storedFileCount" - ${releasedCount} + 1 >= 0
         `;
         if (quotaReserved !== 1) {
           throw new ForbiddenException(
@@ -118,6 +171,9 @@ export class FilesService {
             storageKey,
             sha256: sniffed.sha256,
             processingStatus: FileProcessingStatus.PENDING_SCAN,
+            visibility,
+            ownerUserId,
+            sourceConnectionId: options?.sourceConnectionId ?? null,
             processingJob: {
               create: {
                 organizationId,
@@ -125,26 +181,7 @@ export class FilesService {
               },
             },
           },
-          select: {
-            id: true,
-            filename: true,
-            mimeType: true,
-            detectedMimeType: true,
-            sizeBytes: true,
-            processingStatus: true,
-            scanBypassed: true,
-            failureCode: true,
-            failureMessage: true,
-            uploadedById: true,
-            uploadedBy: {
-              select: {
-                name: true,
-                email: true,
-              },
-            },
-            createdAt: true,
-            updatedAt: true,
-          },
+          select: fileListSelect,
         });
       });
     } catch (error) {
@@ -171,43 +208,12 @@ export class FilesService {
     });
   }
 
-  async getFile(organizationId: string, fileId: string) {
+  async getFile(organizationId: string, userId: string, fileId: string) {
     const file = await this.prisma.withTenant(organizationId, (tx) =>
       tx.storedFile.findFirst({
-        where: { id: fileId, organizationId },
-      }),
-    );
-    if (!file) throw new NotFoundException('File not found');
-    return file;
-  }
-
-  async getDetail(organizationId: string, fileId: string) {
-    const file = await this.prisma.withTenant(organizationId, (tx) =>
-      tx.storedFile.findFirst({
-        where: { id: fileId, organizationId },
-        select: {
-          id: true,
-          filename: true,
-          mimeType: true,
-          detectedMimeType: true,
-          sizeBytes: true,
-          processingStatus: true,
-          scanBypassed: true,
-          scanStartedAt: true,
-          scannedAt: true,
-          extractionStartedAt: true,
-          extractedAt: true,
-          failureCode: true,
-          failureMessage: true,
-          uploadedById: true,
-          uploadedBy: {
-            select: {
-              name: true,
-              email: true,
-            },
-          },
-          createdAt: true,
-          updatedAt: true,
+        where: {
+          id: fileId,
+          ...this.visibleToUserWhere(organizationId, userId),
         },
       }),
     );
@@ -215,8 +221,28 @@ export class FilesService {
     return file;
   }
 
-  async download(organizationId: string, fileId: string) {
-    const file = await this.getFile(organizationId, fileId);
+  async getDetail(organizationId: string, userId: string, fileId: string) {
+    const file = await this.prisma.withTenant(organizationId, (tx) =>
+      tx.storedFile.findFirst({
+        where: {
+          id: fileId,
+          ...this.visibleToUserWhere(organizationId, userId),
+        },
+        select: {
+          ...fileListSelect,
+          scanStartedAt: true,
+          scannedAt: true,
+          extractionStartedAt: true,
+          extractedAt: true,
+        },
+      }),
+    );
+    if (!file) throw new NotFoundException('File not found');
+    return file;
+  }
+
+  async download(organizationId: string, userId: string, fileId: string) {
+    const file = await this.getFile(organizationId, userId, fileId);
     if (file.processingStatus !== FileProcessingStatus.READY) {
       throw new ConflictException('File processing is not complete');
     }
@@ -224,9 +250,12 @@ export class FilesService {
   }
 
   async remove(organizationId: string, user: AuthUser, fileId: string) {
-    const file = await this.getFile(organizationId, fileId);
+    const file = await this.getFile(organizationId, user.id, fileId);
     const isAdmin = getActiveMembership(user)?.role === MembershipRole.ADMIN;
-    if (file.uploadedById !== user.id && !isAdmin) {
+    const isUploader = file.uploadedById === user.id;
+    const isPrivateOwner =
+      file.visibility === FileVisibility.USER && file.ownerUserId === user.id;
+    if (!isUploader && !isAdmin && !isPrivateOwner) {
       throw new ForbiddenException('You cannot delete this file');
     }
 
@@ -245,13 +274,17 @@ export class FilesService {
     return { ok: true };
   }
 
-  async getAttachments(organizationId: string, fileIds: string[]) {
+  async getAttachments(
+    organizationId: string,
+    userId: string,
+    fileIds: string[],
+  ) {
     if (fileIds.length === 0) return [];
     const uniqueIds = [...new Set(fileIds)];
     const files = await this.prisma.withTenant(organizationId, (tx) =>
       tx.storedFile.findMany({
         where: {
-          organizationId,
+          ...this.visibleToUserWhere(organizationId, userId),
           id: { in: uniqueIds },
           processingStatus: FileProcessingStatus.READY,
         },
@@ -267,6 +300,7 @@ export class FilesService {
 
   async searchWorkspaceFiles(
     organizationId: string,
+    userId: string,
     query: string,
     limit = 5,
     scopeFileIds?: string[],
@@ -283,7 +317,7 @@ export class FilesService {
     const files = await this.prisma.withTenant(organizationId, (tx) =>
       tx.storedFile.findMany({
         where: {
-          organizationId,
+          ...this.visibleToUserWhere(organizationId, userId),
           processingStatus: FileProcessingStatus.READY,
           extractedText: { not: null },
           ...(scopeFileIds?.length ? { id: { in: scopeFileIds } } : {}),

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Response } from 'express';
@@ -17,11 +18,20 @@ import {
   verifyPassword,
 } from './auth.utils';
 import type { AuthUser } from './auth.types';
+import { StorageService } from '../files/storage.service';
 import { MailService } from '../mail/mail.service';
 import { RATE_LIMITS } from '../rate-limit/rate-limit.policies';
 import { RateLimitService } from '../rate-limit/rate-limit.service';
 import { SessionsService } from '../sessions/sessions.service';
 import { UsersService } from '../users/users.service';
+
+const AVATAR_MAX_BYTES = 2_000_000;
+const AVATAR_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
 
 @Injectable()
 export class AuthService {
@@ -31,6 +41,7 @@ export class AuthService {
     private readonly sessionsService: SessionsService,
     private readonly mailService: MailService,
     private readonly rateLimits: RateLimitService,
+    private readonly storage: StorageService,
   ) {}
 
   private webUrl(): string {
@@ -220,7 +231,63 @@ export class AuthService {
       user.id,
       name.trim(),
     );
-    return this.usersService.toProfile(updatedUser);
+    return this.profileFor(updatedUser);
+  }
+
+  async updateAvatar(
+    user: AuthUser,
+    file: { mimetype: string; size: number; buffer: Buffer },
+  ) {
+    if (!AVATAR_MIME_TYPES.has(file.mimetype)) {
+      throw new BadRequestException(
+        'Profile photo must be a JPEG, PNG, WebP, or GIF image',
+      );
+    }
+    if (file.size <= 0 || file.size > AVATAR_MAX_BYTES) {
+      throw new BadRequestException('Profile photo must be 2MB or smaller');
+    }
+
+    const existing = await this.usersService.getAvatarMeta(user.id);
+    const key = `avatars/${user.id}`;
+    await this.storage.put(key, file.buffer, file.mimetype);
+    const updatedUser = await this.usersService.setAvatar(
+      user.id,
+      key,
+      file.mimetype,
+    );
+    if (existing?.avatarStorageKey && existing.avatarStorageKey !== key) {
+      await this.storage.remove(existing.avatarStorageKey).catch(() => undefined);
+    }
+    return this.profileFor(updatedUser);
+  }
+
+  async removeAvatar(user: AuthUser) {
+    const { previousKey, user: updatedUser } =
+      await this.usersService.clearAvatar(user.id);
+    if (previousKey) {
+      await this.storage.remove(previousKey).catch(() => undefined);
+    }
+    return this.profileFor(updatedUser);
+  }
+
+  async getAvatar(user: AuthUser): Promise<{
+    body: Buffer;
+    contentType: string;
+  }> {
+    const meta = await this.usersService.getAvatarMeta(user.id);
+    if (!meta?.avatarStorageKey || !meta.avatarContentType) {
+      throw new NotFoundException('No profile photo');
+    }
+    const body = await this.storage.get(meta.avatarStorageKey);
+    return { body, contentType: meta.avatarContentType };
+  }
+
+  private async profileFor(user: AuthUser) {
+    const avatar = await this.usersService.getAvatarMeta(user.id);
+    return this.usersService.toProfile(
+      user,
+      Boolean(avatar?.avatarStorageKey),
+    );
   }
 
   async changePassword(
@@ -261,6 +328,6 @@ export class AuthService {
   }
 
   getMe(user: AuthUser) {
-    return this.usersService.toProfile(user);
+    return this.profileFor(user);
   }
 }

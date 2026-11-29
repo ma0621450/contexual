@@ -168,6 +168,7 @@ export class ChatController {
           model: dto.model,
           attachmentIds: dto.attachmentIds,
           webSearch: dto.webSearch,
+          mcpServerIds: dto.mcpServerIds,
           compareModel: dto.compareModel,
           parentMessageId: dto.parentMessageId,
           folderId: dto.folderId,

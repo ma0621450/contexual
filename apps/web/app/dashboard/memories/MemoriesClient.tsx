@@ -10,7 +10,7 @@ import {
   UploadCloudIcon,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api/client';
-import type { MemoryItem } from '@/lib/api/server';
+import type { MemoryItem, MemoryPreferences } from '@/lib/api/server';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -43,6 +43,7 @@ import {
 
 type Props = {
   initialMemories: MemoryItem[];
+  initialPreferences: MemoryPreferences;
   isAdmin: boolean;
 };
 
@@ -69,8 +70,13 @@ function linesOf(content: string) {
     .filter(Boolean);
 }
 
-export function MemoriesClient({ initialMemories, isAdmin }: Props) {
+export function MemoriesClient({
+  initialMemories,
+  initialPreferences,
+  isAdmin,
+}: Props) {
   const [memories, setMemories] = useState(initialMemories);
+  const [preferences, setPreferences] = useState(initialPreferences);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<MemoryItem | null>(null);
   const [title, setTitle] = useState('');
@@ -79,7 +85,10 @@ export function MemoriesClient({ initialMemories, isAdmin }: Props) {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [pageError, setPageError] = useState('');
-  const [preferenceNote, setPreferenceNote] = useState('');
+  const [preferenceError, setPreferenceError] = useState('');
+  const [preferencePending, setPreferencePending] = useState<
+    keyof MemoryPreferences | null
+  >(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MemoryItem | null>(null);
   const [openMemory, setOpenMemory] = useState<MemoryItem | null>(null);
@@ -236,10 +245,30 @@ export function MemoriesClient({ initialMemories, isAdmin }: Props) {
     setSaving(false);
   }
 
-  function unavailablePreference() {
-    setPreferenceNote(
-      'This preference is not saved. Promplex does not store it yet.',
-    );
+  async function updatePreference<K extends keyof MemoryPreferences>(
+    key: K,
+    value: MemoryPreferences[K],
+  ) {
+    if (preferencePending) return;
+    const previous = preferences;
+    const next = { ...preferences, [key]: value };
+    setPreferences(next);
+    setPreferenceError('');
+    setPreferencePending(key);
+    const result = await apiFetch<MemoryPreferences>('/memories/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify({ [key]: value }),
+    }).catch(() => ({
+      ok: false as const,
+      error: 'Unable to save preference',
+    }));
+    if (result.ok) {
+      setPreferences(result.data);
+    } else {
+      setPreferences(previous);
+      setPreferenceError(result.error);
+    }
+    setPreferencePending(null);
   }
 
   const canEditOpen =
@@ -268,8 +297,11 @@ export function MemoriesClient({ initialMemories, isAdmin }: Props) {
             </p>
           </div>
           <Switch
-            checked={false}
-            onCheckedChange={unavailablePreference}
+            checked={preferences.generateMemoryFromChats}
+            disabled={preferencePending !== null}
+            onCheckedChange={(checked) =>
+              void updatePreference('generateMemoryFromChats', checked)
+            }
             aria-label="Generate memory from chats"
           />
         </div>
@@ -279,13 +311,16 @@ export function MemoriesClient({ initialMemories, isAdmin }: Props) {
               Include sensitive topics in memory
             </h2>
             <p className="mt-1 text-sm leading-5 text-[#a1a1aa]">
-              Allow Claude to save details about sensitive topics like health
-              conditions or religious beliefs to memory. Learn more
+              Allow Promplex to save details about sensitive topics like health
+              conditions or religious beliefs to memory.
             </p>
           </div>
           <Switch
-            checked={false}
-            onCheckedChange={unavailablePreference}
+            checked={preferences.includeSensitiveTopicsInMemory}
+            disabled={preferencePending !== null}
+            onCheckedChange={(checked) =>
+              void updatePreference('includeSensitiveTopicsInMemory', checked)
+            }
             aria-label="Include sensitive topics in memory"
           />
         </div>
@@ -331,9 +366,9 @@ export function MemoriesClient({ initialMemories, isAdmin }: Props) {
         </div>
       </div>
 
-      {preferenceNote ? (
-        <p role="status" className="mt-4 text-sm text-[#a1a1aa]">
-          {preferenceNote}
+      {preferenceError ? (
+        <p role="alert" className="mt-4 text-sm text-destructive">
+          {preferenceError}
         </p>
       ) : null}
       {pageError ? (

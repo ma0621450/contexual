@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { FilesModule } from '../files/files.module';
 import { MemoriesModule } from '../memories/memories.module';
+import { McpModule } from '../mcp/mcp.module';
 import { ProvidersModule } from '../providers/providers.module';
 import { ChatController } from './chat.controller';
 import { PublicChatController } from './public-chat.controller';
@@ -14,7 +15,7 @@ import { CodeSandboxService } from './code-sandbox.service';
 import { SpeechService } from './speech.service';
 
 @Module({
-  imports: [ProvidersModule, MemoriesModule, FilesModule],
+  imports: [ProvidersModule, MemoriesModule, FilesModule, McpModule],
   controllers: [ChatController, PublicChatController],
   providers: [
     ChatService,

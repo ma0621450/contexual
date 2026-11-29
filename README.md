@@ -11,9 +11,11 @@ PromplexAI is a team AI workspace in an npm/Turborepo monorepo:
 
 ## Implemented behavior
 
-- OpenAI, Anthropic, Google Gemini, and xAI chat streams provider events to the
-  browser as they arrive. The server-side `MODEL_CATALOG` is authoritative for
-  provider/model pairing, pricing estimates, context limits, and defaults.
+- OpenAI, Anthropic, Google Gemini, xAI, Groq, OpenRouter, Ollama, DeepSeek, and
+  Mistral chat streams provider events to the browser as they arrive. OpenAI-
+  compatible hosts share one client via a provider registry. The server-side
+  `MODEL_CATALOG` is authoritative for provider/model pairing, pricing
+  estimates, context limits, and defaults.
 - Members can view their own usage and limits; administrators can view
   organization/member usage and manage limits. Account settings support profile
   updates and password changes. A password change revokes every session and
@@ -144,15 +146,17 @@ validates the following at startup:
 
 Stripe remains optional; paid billing requires the secret key, webhook secret,
 and recurring Price IDs. AI credentials are organization-owned and connected
-from the Providers page. Production file storage requires S3/R2-compatible
-credentials or workload identity. Resend requires a verified sender.
+from the Providers page. Remote MCP servers are configured under the MCP page;
+optional auth headers are encrypted with the same `ENCRYPTION_KEY`. Production
+file storage requires S3/R2-compatible credentials or workload identity. Resend
+requires a verified sender.
 
 Keep secrets in a deployment secret manager, never in Git or image layers.
 Rotate JWT secrets with a planned global re-login. Rotating `ENCRYPTION_KEY`
-requires re-encrypting stored provider credentials (or reconnecting providers);
-do not replace it without a migration. Rotate compromised provider, Stripe,
-Resend, database, and object-storage credentials at their issuers and update the
-secret manager.
+requires re-encrypting stored provider credentials and MCP headers (or
+reconnecting them); do not replace it without a migration. Rotate compromised
+provider, Stripe, Resend, database, and object-storage credentials at their
+issuers and update the secret manager.
 
 Production database access must use a dedicated non-superuser application role.
 RLS-protected tenant operations set transaction-local `app.organization_id`;

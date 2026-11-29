@@ -1,5 +1,5 @@
 import { ConflictException } from '@nestjs/common';
-import { FileProcessingStatus } from '@contexual/database';
+import { FileProcessingStatus, FileVisibility } from '@contexual/database';
 import { FilesService } from './files.service';
 
 describe('FilesService lifecycle gating', () => {
@@ -14,6 +14,8 @@ describe('FilesService lifecycle gating', () => {
         organizationId: 'org-1',
         storageKey: 'quarantine/org-1/file-1',
         processingStatus: FileProcessingStatus.SCANNING,
+        visibility: FileVisibility.ORGANIZATION,
+        ownerUserId: null,
       }),
     };
     const prisma = {
@@ -24,13 +26,13 @@ describe('FilesService lifecycle gating', () => {
     };
     const service = new FilesService(prisma as never, storage as never);
 
-    await expect(service.download('org-1', 'file-1')).rejects.toBeInstanceOf(
-      ConflictException,
-    );
+    await expect(
+      service.download('org-1', 'user-1', 'file-1'),
+    ).rejects.toBeInstanceOf(ConflictException);
     expect(storage.get).not.toHaveBeenCalled();
   });
 
-  it('queries chat attachments with a READY state constraint', async () => {
+  it('queries chat attachments with READY and visibility constraints', async () => {
     const findMany = jest.fn().mockResolvedValue([]);
     const prisma = {
       withTenant: jest.fn(
@@ -41,11 +43,15 @@ describe('FilesService lifecycle gating', () => {
     const service = new FilesService(prisma as never, storage as never);
 
     await expect(
-      service.getAttachments('org-1', ['file-1']),
+      service.getAttachments('org-1', 'user-1', ['file-1']),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(findMany).toHaveBeenCalledWith({
       where: {
         organizationId: 'org-1',
+        OR: [
+          { visibility: FileVisibility.ORGANIZATION },
+          { visibility: FileVisibility.USER, ownerUserId: 'user-1' },
+        ],
         id: { in: ['file-1'] },
         processingStatus: FileProcessingStatus.READY,
       },

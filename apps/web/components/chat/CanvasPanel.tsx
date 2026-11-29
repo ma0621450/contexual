@@ -15,7 +15,6 @@ import { cn } from '@/lib/utils';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -163,8 +162,16 @@ export function CanvasModal({
         if (!nextOpen) onClose();
       }}
     >
-      <DialogContent className="top-3 left-3 flex h-[calc(100vh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:top-4 sm:left-4 sm:h-[calc(100vh-2rem)] sm:w-[calc(100vw-2rem)] [&>button]:hidden">
-        {artifact ? <CanvasViewer artifact={artifact} onClose={onClose} /> : null}
+      <DialogContent
+        aria-describedby={undefined}
+        className="top-3 left-3 flex h-[calc(100vh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:top-4 sm:left-4 sm:h-[calc(100vh-2rem)] sm:w-[calc(100vw-2rem)] [&>button]:hidden"
+      >
+        {artifact ? (
+          <>
+            <DialogTitle className="sr-only">{artifact.title}</DialogTitle>
+            <CanvasViewer artifact={artifact} onClose={onClose} />
+          </>
+        ) : null}
       </DialogContent>
     </Dialog>
   );
@@ -178,7 +185,7 @@ export function CanvasSidePanel({
   onClose: () => void;
 }) {
   return (
-    <aside className="hidden h-full w-[min(44rem,45vw)] shrink-0 flex-col border-l border-border bg-background lg:flex">
+    <aside className="flex h-full min-h-0 w-[min(44rem,45vw)] shrink-0 flex-col border-l border-border bg-background">
       <CanvasViewer artifact={artifact} onClose={onClose} className="h-full" />
     </aside>
   );
@@ -239,12 +246,10 @@ function CanvasViewer({
           <Code2Icon className="size-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <DialogTitle className="truncate text-sm font-medium">
-            {artifact.title}
-          </DialogTitle>
-          <DialogDescription className="truncate text-[11px] text-muted-foreground uppercase">
+          <p className="truncate text-sm font-medium">{artifact.title}</p>
+          <p className="truncate text-[11px] text-muted-foreground uppercase">
             {artifact.language} · Canvas
-          </DialogDescription>
+          </p>
         </div>
         <Button
           type="button"

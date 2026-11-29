@@ -130,6 +130,133 @@ export const MODEL_CATALOG: readonly ModelCatalogEntry[] = [
     outputCentsPerMillion: 200,
     contextWindow: 256_000,
   },
+
+  // Groq — https://console.groq.com/docs/models
+  {
+    id: 'llama-3.3-70b-versatile',
+    provider: AiProvider.GROQ,
+    label: 'Llama 3.3 70B',
+    inputCentsPerMillion: 59,
+    outputCentsPerMillion: 79,
+    contextWindow: 131_072,
+    recommended: true,
+  },
+  {
+    id: 'llama-3.1-8b-instant',
+    provider: AiProvider.GROQ,
+    label: 'Llama 3.1 8B Instant',
+    inputCentsPerMillion: 5,
+    outputCentsPerMillion: 8,
+    contextWindow: 131_072,
+  },
+  {
+    id: 'openai/gpt-oss-20b',
+    provider: AiProvider.GROQ,
+    label: 'GPT OSS 20B',
+    inputCentsPerMillion: 8,
+    outputCentsPerMillion: 30,
+    contextWindow: 131_072,
+  },
+
+  // OpenRouter — curated subset; https://openrouter.ai/docs
+  {
+    id: 'openai/gpt-4o-mini',
+    provider: AiProvider.OPENROUTER,
+    label: 'GPT-4o mini (via OpenRouter)',
+    inputCentsPerMillion: 15,
+    outputCentsPerMillion: 60,
+    contextWindow: 128_000,
+    recommended: true,
+  },
+  {
+    id: 'anthropic/claude-sonnet-4',
+    provider: AiProvider.OPENROUTER,
+    label: 'Claude Sonnet 4 (via OpenRouter)',
+    inputCentsPerMillion: 300,
+    outputCentsPerMillion: 1500,
+    contextWindow: 200_000,
+  },
+  {
+    id: 'google/gemini-2.5-flash',
+    provider: AiProvider.OPENROUTER,
+    label: 'Gemini 2.5 Flash (via OpenRouter)',
+    inputCentsPerMillion: 30,
+    outputCentsPerMillion: 250,
+    contextWindow: 1_000_000,
+  },
+
+  // Ollama — local; usage cost tracked as zero
+  {
+    id: 'llama3.2',
+    provider: AiProvider.OLLAMA,
+    label: 'Llama 3.2 (local)',
+    inputCentsPerMillion: 0,
+    outputCentsPerMillion: 0,
+    contextWindow: 128_000,
+    recommended: true,
+  },
+  {
+    id: 'mistral',
+    provider: AiProvider.OLLAMA,
+    label: 'Mistral (local)',
+    inputCentsPerMillion: 0,
+    outputCentsPerMillion: 0,
+    contextWindow: 32_768,
+  },
+  {
+    id: 'qwen2.5',
+    provider: AiProvider.OLLAMA,
+    label: 'Qwen 2.5 (local)',
+    inputCentsPerMillion: 0,
+    outputCentsPerMillion: 0,
+    contextWindow: 32_768,
+  },
+
+  // DeepSeek — https://api-docs.deepseek.com/quick_start/pricing
+  {
+    id: 'deepseek-chat',
+    provider: AiProvider.DEEPSEEK,
+    label: 'DeepSeek Chat',
+    inputCentsPerMillion: 28,
+    outputCentsPerMillion: 42,
+    contextWindow: 128_000,
+    recommended: true,
+  },
+  {
+    id: 'deepseek-reasoner',
+    provider: AiProvider.DEEPSEEK,
+    label: 'DeepSeek Reasoner',
+    inputCentsPerMillion: 28,
+    outputCentsPerMillion: 42,
+    contextWindow: 128_000,
+  },
+
+  // Mistral — https://docs.mistral.ai/getting-started/models/
+  {
+    id: 'mistral-small-latest',
+    provider: AiProvider.MISTRAL,
+    label: 'Mistral Small',
+    inputCentsPerMillion: 10,
+    outputCentsPerMillion: 30,
+    contextWindow: 128_000,
+    recommended: true,
+  },
+  {
+    id: 'mistral-large-latest',
+    provider: AiProvider.MISTRAL,
+    label: 'Mistral Large',
+    inputCentsPerMillion: 200,
+    outputCentsPerMillion: 600,
+    contextWindow: 128_000,
+  },
+  {
+    id: 'codestral-latest',
+    provider: AiProvider.MISTRAL,
+    label: 'Codestral',
+    inputCentsPerMillion: 30,
+    outputCentsPerMillion: 90,
+    contextWindow: 256_000,
+  },
 ] as const;
 
 export const SUPPORTED_MODEL_IDS = MODEL_CATALOG.map((model) => model.id);

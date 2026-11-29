@@ -43,6 +43,11 @@ describe('ProvidersClient', () => {
     expect(screen.getByRole('heading', { name: 'Anthropic' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Google' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'xAI' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Groq' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'OpenRouter' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Ollama' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'DeepSeek' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Mistral' })).toBeInTheDocument();
     expect(screen.queryByText('DeepMind')).not.toBeInTheDocument();
     expect(screen.queryByText('Cohere')).not.toBeInTheDocument();
   });

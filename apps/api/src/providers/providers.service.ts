@@ -14,6 +14,11 @@ import {
   isModelForProvider,
   MODEL_CATALOG,
 } from '../chat/model-catalog';
+import {
+  getProviderDefinition,
+  normalizeProviderBaseUrl,
+  resolveOpenAiCompatibleBaseUrl,
+} from '../chat/provider-registry';
 import { EncryptionService } from '../common/crypto/encryption.service';
 import { PrismaService } from '../database/prisma.service';
 
@@ -21,12 +26,14 @@ export type DecryptedProviderKey = {
   provider: AiProvider;
   apiKey: string;
   defaultModel: string;
+  baseUrl: string | null;
 };
 
 export type ConnectedProviderStatus = {
   provider: AiProvider;
   defaultModel: string;
   enabledModels: string[];
+  baseUrl: string | null;
   connectedAt: Date;
   connectedByName: string | null;
 };
@@ -55,6 +62,7 @@ export class ProvidersService {
         provider: true,
         defaultModel: true,
         enabledModels: true,
+        baseUrl: true,
         connectedAt: true,
         connectedBy: { select: { name: true } },
       },
@@ -81,6 +89,7 @@ export class ProvidersService {
             enabledModels,
           ),
           enabledModels,
+          baseUrl: item.baseUrl,
           connectedAt: item.connectedAt,
           connectedByName: item.connectedBy?.name ?? null,
         };
@@ -104,8 +113,13 @@ export class ProvidersService {
     apiKey: string,
     defaultModel?: string,
     enabledModels?: string[],
+    baseUrl?: string,
   ) {
-    await this.validateProviderKey(provider, apiKey);
+    const definition = getProviderDefinition(provider);
+    const resolvedKey = this.resolveApiKey(provider, apiKey);
+    const resolvedBaseUrl = this.resolveConnectBaseUrl(provider, baseUrl);
+
+    await this.validateProviderKey(provider, resolvedKey, resolvedBaseUrl);
 
     const resolvedEnabled = this.resolveEnabledModels(
       provider,
@@ -118,7 +132,7 @@ export class ProvidersService {
       resolvedEnabled,
     );
 
-    const encrypted = this.encryption.encrypt(apiKey);
+    const encrypted = this.encryption.encrypt(resolvedKey);
     const now = new Date();
 
     await this.prisma.organizationProvider.upsert({
@@ -132,6 +146,7 @@ export class ProvidersService {
         apiKeyIv: encrypted.iv,
         defaultModel: model,
         enabledModels: resolvedEnabled,
+        baseUrl: resolvedBaseUrl,
         connectedById: userId,
         connectedAt: now,
       },
@@ -140,6 +155,7 @@ export class ProvidersService {
         apiKeyIv: encrypted.iv,
         defaultModel: model,
         enabledModels: resolvedEnabled,
+        baseUrl: resolvedBaseUrl,
         connectedById: userId,
         connectedAt: now,
       },
@@ -153,6 +169,8 @@ export class ProvidersService {
         provider,
         defaultModel: model,
         enabledModels: resolvedEnabled,
+        baseUrl: resolvedBaseUrl,
+        label: definition.label,
       },
     });
 
@@ -161,6 +179,7 @@ export class ProvidersService {
       provider,
       defaultModel: model,
       enabledModels: resolvedEnabled,
+      baseUrl: resolvedBaseUrl,
     };
   }
 
@@ -260,6 +279,7 @@ export class ProvidersService {
         apiKeyCiphertext: true,
         apiKeyIv: true,
         defaultModel: true,
+        baseUrl: true,
       },
     });
 
@@ -274,6 +294,7 @@ export class ProvidersService {
       provider: connection.provider,
       apiKey,
       defaultModel: connection.defaultModel,
+      baseUrl: connection.baseUrl,
     };
   }
 
@@ -430,14 +451,51 @@ export class ProvidersService {
     return providers[0]?.enabledModels[0] ?? null;
   }
 
+  private resolveApiKey(provider: AiProvider, apiKey: string): string {
+    const definition = getProviderDefinition(provider);
+    const trimmed = apiKey.trim();
+    if (trimmed) return trimmed;
+    if (definition.apiKeyOptional) return 'ollama';
+    throw new BadRequestException('An API key is required for this provider.');
+  }
+
+  private resolveConnectBaseUrl(
+    provider: AiProvider,
+    baseUrl?: string,
+  ): string | null {
+    const definition = getProviderDefinition(provider);
+    const normalized = normalizeProviderBaseUrl(provider, baseUrl);
+    if (definition.requiresBaseUrl && !normalized) {
+      throw new BadRequestException(
+        'A base URL is required for this provider (for example http://127.0.0.1:11434/v1).',
+      );
+    }
+    if (normalized && !this.isValidHttpUrl(normalized)) {
+      throw new BadRequestException(
+        'Base URL must be an absolute http(s) URL ending in /v1 when using OpenAI-compatible hosts.',
+      );
+    }
+    return normalized;
+  }
+
+  private isValidHttpUrl(value: string): boolean {
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }
+
   private async validateProviderKey(
     provider: AiProvider,
     apiKey: string,
+    baseUrl: string | null,
   ): Promise<void> {
     let response: Response;
 
     try {
-      response = await fetch(this.validationUrl(provider, apiKey), {
+      response = await fetch(this.validationUrl(provider, apiKey, baseUrl), {
         headers: this.validationHeaders(provider, apiKey),
       });
     } catch {
@@ -459,32 +517,39 @@ export class ProvidersService {
     }
   }
 
-  private validationUrl(provider: AiProvider, apiKey: string): string {
-    switch (provider) {
-      case AiProvider.ANTHROPIC:
-        return 'https://api.anthropic.com/v1/models';
-      case AiProvider.GOOGLE:
-        return `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
-      case AiProvider.XAI:
-        return 'https://api.x.ai/v1/models';
-      default:
-        return 'https://api.openai.com/v1/models';
+  private validationUrl(
+    provider: AiProvider,
+    apiKey: string,
+    baseUrl: string | null,
+  ): string {
+    const definition = getProviderDefinition(provider);
+    if (definition.apiStyle === 'anthropic') {
+      return 'https://api.anthropic.com/v1/models';
     }
+    if (definition.apiStyle === 'gemini') {
+      return `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
+    }
+    const root = resolveOpenAiCompatibleBaseUrl(provider, baseUrl);
+    return `${root}/models`;
   }
 
   private validationHeaders(
     provider: AiProvider,
     apiKey: string,
   ): Record<string, string> {
-    if (provider === AiProvider.ANTHROPIC) {
+    const definition = getProviderDefinition(provider);
+    if (definition.apiStyle === 'anthropic') {
       return {
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
       };
     }
-    if (provider === AiProvider.GOOGLE) {
+    if (definition.apiStyle === 'gemini') {
       return {};
     }
-    return { Authorization: `Bearer ${apiKey}` };
+    return {
+      Authorization: `Bearer ${apiKey}`,
+      ...definition.extraHeaders,
+    };
   }
 }

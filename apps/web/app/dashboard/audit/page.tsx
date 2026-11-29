@@ -50,7 +50,7 @@ export default async function AuditPage() {
   }
 
   if (user.role !== 'ADMIN') {
-    redirect('/dashboard');
+    redirect('/dashboard/chat');
   }
 
   const logs = await getAuditLogs();

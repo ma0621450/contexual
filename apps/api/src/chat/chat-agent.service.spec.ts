@@ -6,6 +6,7 @@ import { WebSearchService } from './web-search.service';
 import { FilesService } from '../files/files.service';
 import { AiProviderClient } from './ai-provider.client';
 import { ProvidersService } from '../providers/providers.service';
+import { McpService } from '../mcp/mcp.service';
 
 describe('planAgentTools', () => {
   it('plans search, url read, and file search', () => {
@@ -45,9 +46,22 @@ describe('ChatAgentService', () => {
   const providersService = {
     getDecryptedKey: jest.fn().mockResolvedValue(null),
   };
+  const mcpService = {
+    getAgentTools: jest.fn().mockResolvedValue({
+      tools: [],
+      bindings: new Map(),
+      errors: [],
+    }),
+    executeBoundTool: jest.fn(),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mcpService.getAgentTools.mockResolvedValue({
+      tools: [],
+      bindings: new Map(),
+      errors: [],
+    });
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ChatAgentService,
@@ -55,6 +69,7 @@ describe('ChatAgentService', () => {
         { provide: FilesService, useValue: filesService },
         { provide: AiProviderClient, useValue: aiProvider },
         { provide: ProvidersService, useValue: providersService },
+        { provide: McpService, useValue: mcpService },
       ],
     }).compile();
 
@@ -63,6 +78,7 @@ describe('ChatAgentService', () => {
 
   const baseInput = {
     organizationId: 'org-1',
+    userId: 'user-1',
     provider: AiProvider.OPENAI,
     apiKey: 'key',
     model: 'gpt-5.6-luna',
@@ -138,5 +154,94 @@ describe('ChatAgentService', () => {
 
     expect(filesService.searchWorkspaceFiles).toHaveBeenCalled();
     expect(result.context).toContain('notes.txt');
+  });
+
+  it('surfaces MCP inventory and ready events when servers are selected', async () => {
+    mcpService.getAgentTools.mockResolvedValue({
+      tools: [
+        {
+          name: 'mcp_clabcdefgh_echo',
+          description: '[MCP: Playground] Echo nested payload',
+          parameters: {
+            type: 'object',
+            properties: {
+              payload: { type: 'string', description: 'JSON object' },
+            },
+            required: ['payload'],
+          },
+        },
+      ],
+      bindings: new Map([
+        [
+          'mcp_clabcdefgh_echo',
+          {
+            agentName: 'mcp_clabcdefgh_echo',
+            serverId: 'clabcdefghij',
+            serverName: 'Playground',
+            toolName: 'echo',
+            url: 'https://mcp.example.com',
+          },
+        ],
+      ]),
+      errors: [],
+    });
+    aiProvider.completeWithTools.mockResolvedValue({
+      content: 'OK',
+      toolCalls: [],
+      promptTokens: 1,
+      completionTokens: 1,
+    });
+
+    const result = await service.collectContext({
+      ...baseInput,
+      query: 'what capabilities does my mcp tool have',
+      webSearch: false,
+      mcpServerIds: ['clabcdefghij'],
+    });
+
+    expect(result.events.some((event) => event.type === 'tool' && event.title === 'MCP tools ready')).toBe(
+      true,
+    );
+    expect(result.context).toContain(
+      'External MCP capabilities available this turn',
+    );
+    expect(result.context).toContain('Playground · echo');
+    expect(result.context).not.toContain('mcp_clabcdefgh_echo:');
+  });
+
+  it('emits MCP error events when selected servers fail to load', async () => {
+    mcpService.getAgentTools.mockResolvedValue({
+      tools: [],
+      bindings: new Map(),
+      errors: [
+        {
+          serverId: 'clabcdefghij',
+          serverName: 'Playground',
+          message: 'Could not connect to MCP server',
+        },
+      ],
+    });
+    aiProvider.completeWithTools.mockResolvedValue({
+      content: 'OK',
+      toolCalls: [],
+      promptTokens: 1,
+      completionTokens: 1,
+    });
+
+    const result = await service.collectContext({
+      ...baseInput,
+      query: 'use mcp',
+      webSearch: false,
+      mcpServerIds: ['clabcdefghij'],
+    });
+
+    expect(
+      result.events.some(
+        (event) =>
+          event.type === 'tool' &&
+          event.status === 'error' &&
+          event.title === 'MCP: Playground',
+      ),
+    ).toBe(true);
   });
 });

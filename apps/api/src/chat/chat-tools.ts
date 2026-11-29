@@ -1,4 +1,6 @@
-export type AgentToolName = 'web_search' | 'read_url' | 'search_files';
+export type BuiltinAgentToolName = 'web_search' | 'read_url' | 'search_files';
+/** Built-in tools plus dynamically namespaced MCP tools (`mcp_<server>_<tool>`). */
+export type AgentToolName = BuiltinAgentToolName | (string & {});
 
 export type AgentToolDefinition = {
   name: AgentToolName;
@@ -9,6 +11,14 @@ export type AgentToolDefinition = {
     required: string[];
   };
 };
+
+export function isBuiltinAgentTool(
+  name: string,
+): name is BuiltinAgentToolName {
+  return (
+    name === 'web_search' || name === 'read_url' || name === 'search_files'
+  );
+}
 
 export const AGENT_TOOLS: AgentToolDefinition[] = [
   {

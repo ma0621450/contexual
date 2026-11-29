@@ -16,7 +16,7 @@ const features = [
     icon: MessagesSquareIcon,
     title: 'Multi-model chat',
     description:
-      'Chat across OpenAI, Anthropic, Gemini, and xAI from one shared workspace with streaming responses.',
+      'Chat across OpenAI, Anthropic, Gemini, xAI, Groq, OpenRouter, Ollama, DeepSeek, and Mistral from one shared workspace with streaming responses.',
   },
   {
     icon: BrainIcon,

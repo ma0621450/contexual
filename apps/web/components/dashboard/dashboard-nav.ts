@@ -9,12 +9,6 @@ export type DashboardNavItem = {
 /** Destinations that already exist under /dashboard. Labels follow the shell frames. */
 export const DASHBOARD_NAV: DashboardNavItem[] = [
   {
-    href: '/dashboard',
-    label: 'Overview',
-    icon: '/brand/nav/overview.svg',
-    group: 'Workspace',
-  },
-  {
     href: '/dashboard/chat',
     label: 'Chat',
     icon: '/brand/nav/chat.svg',
@@ -45,6 +39,18 @@ export const DASHBOARD_NAV: DashboardNavItem[] = [
     group: 'Main',
   },
   {
+    href: '/dashboard/mcp',
+    label: 'MCP',
+    icon: '/brand/nav/mcp.svg',
+    group: 'Main',
+  },
+  {
+    href: '/dashboard/connectors',
+    label: 'Connectors',
+    icon: '/brand/nav/connectors.svg',
+    group: 'Main',
+  },
+  {
     href: '/dashboard/usage',
     label: 'Billing',
     icon: '/brand/nav/billing.svg',
@@ -70,7 +76,6 @@ export function visibleNav(isAdmin: boolean) {
 }
 
 export function isNavActive(pathname: string, href: string) {
-  if (href === '/dashboard') return pathname === '/dashboard';
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 

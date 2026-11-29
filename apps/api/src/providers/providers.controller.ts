@@ -51,9 +51,10 @@ export class ProvidersController {
       organizationId,
       user.id,
       dto.provider,
-      dto.apiKey,
+      dto.apiKey ?? '',
       dto.defaultModel,
       dto.enabledModels,
+      dto.baseUrl,
     );
   }
 

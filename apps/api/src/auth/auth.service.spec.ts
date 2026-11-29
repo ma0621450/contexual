@@ -23,9 +23,15 @@ describe('AuthService account settings', () => {
     toProfile: jest.fn(),
     findPasswordHash: jest.fn(),
     updatePassword: jest.fn(),
+    getAvatarMeta: jest.fn().mockResolvedValue(null),
   };
   const sessionsService = {
     revokeAllUserRefreshTokens: jest.fn(),
+  };
+  const storage = {
+    put: jest.fn(),
+    get: jest.fn(),
+    remove: jest.fn(),
   };
   const service = new AuthService(
     authCookieService as never,
@@ -33,6 +39,7 @@ describe('AuthService account settings', () => {
     sessionsService as never,
     {} as never,
     {} as never,
+    storage as never,
   );
 
   beforeEach(() => jest.clearAllMocks());

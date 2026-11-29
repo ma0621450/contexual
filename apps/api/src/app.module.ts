@@ -17,6 +17,8 @@ import { OnboardingModule } from './onboarding/onboarding.module';
 import { OrganizationDataModule } from './organization-data/organization-data.module';
 import { PlatformModule } from './platform/platform.module';
 import { ProvidersModule } from './providers/providers.module';
+import { McpModule } from './mcp/mcp.module';
+import { ConnectorsModule } from './connectors/connectors.module';
 import { RateLimitModule } from './rate-limit/rate-limit.module';
 import { RetentionModule } from './retention/retention.module';
 import { ImpersonationInterceptor } from './common/interceptors/impersonation.interceptor';
@@ -38,6 +40,8 @@ import { ImpersonationInterceptor } from './common/interceptors/impersonation.in
     OrganizationDataModule,
     MembersModule,
     ProvidersModule,
+    McpModule,
+    ConnectorsModule,
     ChatModule,
     BillingModule,
     PlatformModule,

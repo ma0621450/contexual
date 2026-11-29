@@ -72,11 +72,18 @@ describe('ChatService streaming lifecycle', () => {
       apiKey: 'test-key',
       defaultModel: 'gpt-5.6-luna',
       model: 'gpt-5.6-luna',
+      baseUrl: null,
     }),
   };
   const aiProvider = { streamChatCompletion: jest.fn() };
   const audit = { record: jest.fn() };
-  const memories = { getPromptMemories: jest.fn().mockResolvedValue([]) };
+  const memories = {
+    getPromptMemories: jest.fn().mockResolvedValue([]),
+    getPreferences: jest.fn().mockResolvedValue({
+      generateMemoryFromChats: false,
+      includeSensitiveTopicsInMemory: false,
+    }),
+  };
   const files = { getAttachments: jest.fn().mockResolvedValue([]) };
   const reservations = {
     reserve: jest.fn().mockResolvedValue({ id: 'reservation-1' }),
@@ -116,6 +123,7 @@ describe('ChatService streaming lifecycle', () => {
       apiKey: 'test-key',
       defaultModel: 'gpt-5.6-luna',
       model: 'gpt-5.6-luna',
+      baseUrl: null,
     });
     tx.message.create
       .mockResolvedValueOnce({})
@@ -213,6 +221,7 @@ describe('ChatService streaming lifecycle', () => {
         }),
       ]),
       undefined,
+      null,
     );
   });
 
@@ -241,6 +250,7 @@ describe('ChatService streaming lifecycle', () => {
       apiKey: 'anthropic-key',
       defaultModel: 'claude-sonnet-5',
       model: 'claude-sonnet-5',
+      baseUrl: null,
     });
     aiProvider.streamChatCompletion.mockImplementation(async function* () {
       await Promise.resolve();
@@ -279,6 +289,7 @@ describe('ChatService streaming lifecycle', () => {
         }),
       ]),
       undefined,
+      null,
     );
     expect(tx.conversation.update).toHaveBeenCalledWith({
       where: { id: 'conversation-1' },

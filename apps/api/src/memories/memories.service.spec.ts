@@ -22,7 +22,11 @@ describe('MemoriesService tenant isolation', () => {
     ),
   } as unknown as PrismaService;
   const audit = { record: jest.fn() } as unknown as AuditService;
-  const service = new MemoriesService(prisma, audit);
+  const usersService = {
+    getMemoryPreferences: jest.fn(),
+    updateMemoryPreferences: jest.fn(),
+  };
+  const service = new MemoriesService(prisma, audit, usersService as never);
   const user: AuthUser = {
     id: 'user-1',
     email: 'user@example.com',

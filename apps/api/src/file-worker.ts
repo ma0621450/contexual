@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { validateRuntimeConfig } from './config/runtime-config';
+import { ConnectorSyncWorkerService } from './connectors/connector-sync.worker';
 import { FileProcessingWorkerService } from './files/file-processing-worker.service';
 import { EmailOutboxProcessorService } from './mail/email-outbox-processor.service';
 import { OrganizationExportWorkerService } from './organization-data/organization-export.worker';
@@ -13,11 +14,13 @@ async function bootstrap() {
   const emailWorker = app.get(EmailOutboxProcessorService);
   const retentionWorker = app.get(RetentionWorkerService);
   const exportWorker = app.get(OrganizationExportWorkerService);
+  const connectorWorker = app.get(ConnectorSyncWorkerService);
   const shutdown = () => {
     fileWorker.stop();
     emailWorker.stop();
     retentionWorker.stop();
     exportWorker.stop();
+    connectorWorker.stop();
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
@@ -28,6 +31,7 @@ async function bootstrap() {
       emailWorker.run(),
       retentionWorker.run(),
       exportWorker.run(),
+      connectorWorker.run(),
     ]);
   } finally {
     await app.close();

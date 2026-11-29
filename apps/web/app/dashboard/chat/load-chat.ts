@@ -3,6 +3,7 @@ import {
   getConversations,
   getCurrentUser,
   getFiles,
+  getMcpServers,
   getProviderModels,
   getProviderStatus,
   getSharingSettings,
@@ -23,13 +24,14 @@ export async function loadChatPageContext() {
     redirect('/onboarding');
   }
 
-  const [conversations, providerStatus, models, files, sharing] =
+  const [conversations, providerStatus, models, files, sharing, mcpServers] =
     await Promise.all([
       getConversations(),
       getProviderStatus(),
       getProviderModels(),
       getFiles(),
       getSharingSettings(),
+      getMcpServers(),
     ]);
 
   return {
@@ -39,5 +41,6 @@ export async function loadChatPageContext() {
     models,
     files,
     sharing,
+    mcpServers: (mcpServers?.servers ?? []).filter((server) => server.enabled),
   };
 }

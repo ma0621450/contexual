@@ -18,7 +18,9 @@ describe('SettingsClient validation', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('rejects an empty profile name before making a request', async () => {
-    render(<SettingsClient name="Member" email="member@example.com" />);
+    render(
+      <SettingsClient name="Member" email="member@example.com" hasAvatar={false} />,
+    );
     const name = screen.getByLabelText('Name');
     await userEvent.clear(name);
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
@@ -28,7 +30,9 @@ describe('SettingsClient validation', () => {
   });
 
   it('rejects mismatched passwords before making a request', async () => {
-    render(<SettingsClient name="Member" email="member@example.com" />);
+    render(
+      <SettingsClient name="Member" email="member@example.com" hasAvatar={false} />,
+    );
     await userEvent.click(
       screen.getByRole('button', { name: 'Change Password' }),
     );

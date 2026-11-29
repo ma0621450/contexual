@@ -22,6 +22,7 @@ export default async function SettingsPage() {
     <SettingsClient
       name={user.name}
       email={user.email}
+      hasAvatar={Boolean(user.hasAvatar)}
       isAdmin={user.role === 'ADMIN'}
       sharing={sharing}
       retention={retention}

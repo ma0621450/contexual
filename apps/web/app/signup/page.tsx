@@ -95,7 +95,7 @@ function SignUpForm() {
         <AuthHeading
           title={
             <>
-              Hello <Emoji>😄</Emoji> Glad to see You here
+              Hello! Glad to see you here
             </>
           }
           subtitle="Please write all the required signup details"

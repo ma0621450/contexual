@@ -1,6 +1,15 @@
 export type PlatformRole = 'SUPPORT' | 'OPERATOR' | 'OWNER';
 export type PlanTier = 'FREE' | 'STARTER' | 'PRO' | 'BUSINESS';
-export type AiProviderId = 'OPENAI' | 'ANTHROPIC' | 'GOOGLE' | 'XAI';
+export type AiProviderId =
+  | 'OPENAI'
+  | 'ANTHROPIC'
+  | 'GOOGLE'
+  | 'XAI'
+  | 'GROQ'
+  | 'OPENROUTER'
+  | 'OLLAMA'
+  | 'DEEPSEEK'
+  | 'MISTRAL';
 
 export type PlatformAdmin = {
   id: string;

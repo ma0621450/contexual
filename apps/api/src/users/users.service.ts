@@ -212,7 +212,87 @@ export class UsersService {
     return user?.passwordHash ?? null;
   }
 
-  toProfile(user: AuthUser) {
+  async getAvatarMeta(userId: string) {
+    return this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        avatarStorageKey: true,
+        avatarContentType: true,
+      },
+    });
+  }
+
+  async setAvatar(
+    userId: string,
+    avatarStorageKey: string,
+    avatarContentType: string,
+  ): Promise<AuthUser> {
+    return this.prisma.user.update({
+      where: { id: userId },
+      data: { avatarStorageKey, avatarContentType },
+      include: { memberships: MEMBERSHIP_SELECT },
+    });
+  }
+
+  async clearAvatar(userId: string): Promise<{
+    previousKey: string | null;
+    user: AuthUser;
+  }> {
+    const existing = await this.getAvatarMeta(userId);
+    const user = await this.prisma.user.update({
+      where: { id: userId },
+      data: { avatarStorageKey: null, avatarContentType: null },
+      include: { memberships: MEMBERSHIP_SELECT },
+    });
+    return { previousKey: existing?.avatarStorageKey ?? null, user };
+  }
+
+  async getMemoryPreferences(userId: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: {
+        generateMemoryFromChats: true,
+        includeSensitiveTopicsInMemory: true,
+      },
+    });
+    return {
+      generateMemoryFromChats: user.generateMemoryFromChats,
+      includeSensitiveTopicsInMemory: user.includeSensitiveTopicsInMemory,
+    };
+  }
+
+  async updateMemoryPreferences(
+    userId: string,
+    input: {
+      generateMemoryFromChats?: boolean;
+      includeSensitiveTopicsInMemory?: boolean;
+    },
+  ) {
+    const user = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(input.generateMemoryFromChats !== undefined
+          ? { generateMemoryFromChats: input.generateMemoryFromChats }
+          : {}),
+        ...(input.includeSensitiveTopicsInMemory !== undefined
+          ? {
+              includeSensitiveTopicsInMemory:
+                input.includeSensitiveTopicsInMemory,
+            }
+          : {}),
+      },
+      select: {
+        generateMemoryFromChats: true,
+        includeSensitiveTopicsInMemory: true,
+      },
+    });
+    return {
+      generateMemoryFromChats: user.generateMemoryFromChats,
+      includeSensitiveTopicsInMemory: user.includeSensitiveTopicsInMemory,
+    };
+  }
+
+  toProfile(user: AuthUser, hasAvatar = false) {
     const activeMembership = getActiveMembership(user);
 
     return {
@@ -223,6 +303,7 @@ export class UsersService {
       activeOrganizationId: user.activeOrganizationId,
       role: activeMembership?.role ?? null,
       memberships: user.memberships,
+      hasAvatar,
       // Surfaced so the client can display a persistent impersonation notice.
       isImpersonated: user.impersonation !== undefined,
     };

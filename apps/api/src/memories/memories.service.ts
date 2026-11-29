@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -9,12 +10,14 @@ import { getActiveMembership } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../database/prisma.service';
 import { getPlanLimits } from '../organizations/plan-limits';
+import { UsersService } from '../users/users.service';
 
 @Injectable()
 export class MemoriesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly usersService: UsersService,
   ) {}
 
   list(organizationId: string, userId: string) {
@@ -27,6 +30,26 @@ export class MemoriesService {
         orderBy: [{ scope: 'asc' }, { updatedAt: 'desc' }],
       }),
     );
+  }
+
+  getPreferences(userId: string) {
+    return this.usersService.getMemoryPreferences(userId);
+  }
+
+  updatePreferences(
+    userId: string,
+    input: {
+      generateMemoryFromChats?: boolean;
+      includeSensitiveTopicsInMemory?: boolean;
+    },
+  ) {
+    if (
+      input.generateMemoryFromChats === undefined &&
+      input.includeSensitiveTopicsInMemory === undefined
+    ) {
+      throw new BadRequestException('No preference changes provided');
+    }
+    return this.usersService.updateMemoryPreferences(userId, input);
   }
 
   getPromptMemories(organizationId: string, userId: string) {

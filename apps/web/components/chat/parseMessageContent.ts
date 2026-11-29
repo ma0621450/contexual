@@ -44,6 +44,58 @@ const THINKING_TAG_RE =
   /<thinking>([\s\S]*?)(?:<\/thinking>|$)/gi;
 const CANVAS_TAG_RE =
   /<canvas(?:\s+title="([^"]*)")?(?:\s+language="([^"]*)")?\s*>([\s\S]*?)(?:<\/canvas>|$)/gi;
+/** Models sometimes invent this instead of using native tool calling. */
+const FAKE_TOOL_TAG_RE = /<tool>\s*([\s\S]*?)\s*<\/tool>/gi;
+
+function friendlyToolLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return 'Tool';
+  const withoutMcp = trimmed.replace(/^mcp_[a-z0-9]+_/i, '');
+  return withoutMcp.replace(/[_-]+/g, ' ').trim() || 'Tool';
+}
+
+/**
+ * Turn invented `<tool>{...}</tool>` dumps into clean tool chips and remove
+ * the raw markup from the markdown body.
+ */
+export function extractFakeToolTags(content: string): {
+  content: string;
+  tools: ToolStepData[];
+} {
+  const tools: ToolStepData[] = [];
+  const cleaned = content.replace(FAKE_TOOL_TAG_RE, (_, body: string) => {
+    const raw = String(body ?? '').trim();
+    try {
+      const parsed = JSON.parse(raw) as {
+        tool?: unknown;
+        name?: unknown;
+        params?: unknown;
+        arguments?: unknown;
+        status?: unknown;
+      };
+      const name = friendlyToolLabel(
+        String(parsed.tool ?? parsed.name ?? 'Tool'),
+      );
+      const status =
+        parsed.status === 'running' || parsed.status === 'error'
+          ? parsed.status
+          : 'done';
+      tools.push({ title: name, status });
+    } catch {
+      const nameMatch = /"tool"\s*:\s*"([^"]+)"/i.exec(raw);
+      tools.push({
+        title: friendlyToolLabel(nameMatch?.[1] ?? 'Tool'),
+        status: 'done',
+      });
+    }
+    return '\n';
+  });
+
+  return {
+    content: cleaned.replace(/\n{3,}/g, '\n\n').trim(),
+    tools,
+  };
+}
 
 function slugId(prefix: string, index: number, seed: string): string {
   const hash = seed.split('').reduce((acc, char) => {
@@ -315,9 +367,15 @@ function extractTaggedBlocks(
 export function parseMessageContent(content: string): ContentSegment[] {
   if (!content) return [];
 
+  const fakeTools = extractFakeToolTags(content);
+  const fakeToolSegments: ContentSegment[] = fakeTools.tools.map((data) => ({
+    type: 'tool',
+    data,
+  }));
+
   // 1) XML-style thinking / canvas tags
   const afterThinking = extractTaggedBlocks(
-    content,
+    fakeTools.content,
     THINKING_TAG_RE,
     (match) => {
       const body = match[1] ?? '';
@@ -476,7 +534,10 @@ export function parseMessageContent(content: string): ContentSegment[] {
   }
   parseFences(working);
 
-  return expandCitationSegments(finalSegments).filter((segment) => {
+  return expandCitationSegments([
+    ...fakeToolSegments,
+    ...finalSegments,
+  ]).filter((segment) => {
     if (segment.type === 'markdown') return segment.content.length > 0;
     return true;
   });
@@ -495,6 +556,7 @@ export function isPreviewableLanguage(language: string): boolean {
   const normalized = language.toLowerCase();
   return (
     normalized === 'html' ||
+    normalized === 'css' ||
     normalized === 'svg' ||
     normalized === 'mermaid' ||
     normalized === 'react' ||

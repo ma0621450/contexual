@@ -124,4 +124,37 @@ describe('AiProviderClient provider streams', () => {
       ),
     ).rejects.toThrow('overloaded');
   });
+
+  it('routes OpenAI-compatible providers through OpenAiClient with registry base URL', async () => {
+    const streamChatCompletion = jest.fn(async function* () {
+      yield { kind: 'delta', content: 'fast' } as const;
+      yield {
+        kind: 'usage',
+        promptTokens: 1,
+        completionTokens: 1,
+      } as const;
+    });
+    const routed = new AiProviderClient({
+      streamChatCompletion,
+    } as unknown as OpenAiClient);
+
+    const parts = await collect(
+      routed.streamChatCompletion(
+        AiProvider.GROQ,
+        'groq-key',
+        'llama-3.3-70b-versatile',
+        [{ role: 'user', content: 'Hi' }],
+      ),
+    );
+
+    expect(parts[0]).toEqual({ kind: 'delta', content: 'fast' });
+    expect(streamChatCompletion).toHaveBeenCalledWith(
+      'groq-key',
+      'llama-3.3-70b-versatile',
+      [{ role: 'user', content: 'Hi' }],
+      'https://api.groq.com/openai/v1',
+      undefined,
+      undefined,
+    );
+  });
 });

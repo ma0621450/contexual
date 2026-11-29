@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+/* eslint-disable @next/next/no-img-element */
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CameraIcon } from 'lucide-react';
 import { apiFetch } from '@/lib/api/client';
@@ -39,6 +40,7 @@ type RetentionPreview = {
 type Props = {
   name: string;
   email: string;
+  hasAvatar: boolean;
   isAdmin?: boolean;
   sharing?: SharingSettings | null;
   retention?: RetentionSettings | null;
@@ -109,12 +111,16 @@ function initials(name: string) {
 export function SettingsClient({
   name: initialName,
   email,
+  hasAvatar: initialHasAvatar,
   isAdmin = false,
   sharing = null,
   retention = null,
 }: Props) {
   const router = useRouter();
+  const fileRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(initialName);
+  const [hasAvatar, setHasAvatar] = useState(initialHasAvatar);
+  const [avatarVersion, setAvatarVersion] = useState(0);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -155,8 +161,15 @@ export function SettingsClient({
   const [profileError, setProfileError] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [photoMessage, setPhotoMessage] = useState('');
+  const [photoError, setPhotoError] = useState('');
   const [pending, setPending] = useState<
-    'profile' | 'password' | 'sharing' | 'retention' | null
+    | 'profile'
+    | 'password'
+    | 'photo'
+    | 'remove-photo'
+    | 'sharing'
+    | 'retention'
+    | null
   >(null);
 
   useEffect(() => {
@@ -283,17 +296,89 @@ export function SettingsClient({
     setPending(null);
   }
 
+  async function uploadPhoto(file: File) {
+    setPending('photo');
+    setPhotoError('');
+    setPhotoMessage('');
+    setProfileMessage('');
+    const form = new FormData();
+    form.append('file', file);
+    const result = await apiFetch<{ hasAvatar?: boolean }>(
+      '/auth/profile/avatar',
+      {
+        method: 'POST',
+        body: form,
+      },
+    ).catch(() => ({
+      ok: false as const,
+      error: 'Unable to upload profile photo',
+    }));
+    if (result.ok) {
+      setHasAvatar(true);
+      setAvatarVersion((value) => value + 1);
+      setProfileMessage('Profile photo updated.');
+      router.refresh();
+    } else {
+      setPhotoError(result.error);
+    }
+    setPending(null);
+  }
+
+  async function removePhoto() {
+    if (!hasAvatar || pending) return;
+    setPending('remove-photo');
+    setPhotoError('');
+    setPhotoMessage('');
+    setProfileMessage('');
+    const result = await apiFetch('/auth/profile/avatar', {
+      method: 'DELETE',
+    }).catch(() => ({
+      ok: false as const,
+      error: 'Unable to remove profile photo',
+    }));
+    if (result.ok) {
+      setHasAvatar(false);
+      setAvatarVersion((value) => value + 1);
+      setProfileMessage('Profile photo removed.');
+      router.refresh();
+    } else {
+      setPhotoError(result.error);
+    }
+    setPending(null);
+  }
+
   return (
     <div className="mx-auto w-full max-w-[1118px] px-4 pt-14 pb-10 sm:px-6">
     <form onSubmit={saveProfile}>
       <div className="flex flex-col items-center text-center">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          className="sr-only"
+          aria-label="Upload profile photo"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void uploadPhoto(file);
+            event.target.value = '';
+          }}
+        />
         <button
           type="button"
           aria-label="Profile photo"
-          onClick={() => setPhotoMessage('Profile photos are not stored yet.')}
+          disabled={pending !== null}
+          onClick={() => fileRef.current?.click()}
           className="group relative flex size-[88px] items-center justify-center overflow-hidden rounded-full bg-[#2a2a2a] text-2xl font-semibold text-white"
         >
-          <span>{initials(name)}</span>
+          {hasAvatar ? (
+            <img
+              src={`/api/auth/profile/avatar?v=${avatarVersion}`}
+              alt=""
+              className="size-full object-cover"
+            />
+          ) : (
+            <span>{initials(name)}</span>
+          )}
           <span className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
             <CameraIcon className="size-5" />
           </span>
@@ -304,8 +389,21 @@ export function SettingsClient({
         <p className="mt-1 text-sm text-[#737373]">
           Update your name and password.
         </p>
+        {hasAvatar ? (
+          <button
+            type="button"
+            onClick={() => void removePhoto()}
+            disabled={pending !== null}
+            className="mt-2 text-sm text-[#a1a1aa] underline-offset-2 hover:text-white hover:underline disabled:opacity-60"
+          >
+            {pending === 'remove-photo' ? 'Removing…' : 'Remove photo'}
+          </button>
+        ) : null}
         {photoMessage ? (
           <p className="mt-2 text-sm text-[#a1a1aa]">{photoMessage}</p>
+        ) : null}
+        {photoError ? (
+          <p className="mt-2 text-sm text-destructive">{photoError}</p>
         ) : null}
       </div>
 

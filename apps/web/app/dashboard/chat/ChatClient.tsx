@@ -63,9 +63,11 @@ import {
   mergeCompareResponses,
 } from '@/lib/api/client';
 import type {
+  AiProviderId,
   ChatMessage,
   ConversationDetail,
   ConversationSummary,
+  McpServerStatus,
   ProviderModel,
   StoredFile,
 } from '@/lib/api/server';
@@ -128,6 +130,11 @@ const PROVIDER_LABELS: Record<string, string> = {
   ANTHROPIC: 'Anthropic',
   GOOGLE: 'Google',
   XAI: 'xAI',
+  GROQ: 'Groq',
+  OPENROUTER: 'OpenRouter',
+  OLLAMA: 'Ollama',
+  DEEPSEEK: 'DeepSeek',
+  MISTRAL: 'Mistral',
 };
 
 type HistorySide = 'left' | 'right';
@@ -136,9 +143,13 @@ const HISTORY_SIDE_KEY = 'promplex.chat.historySide';
 const HISTORY_SIDE_EVENT = 'promplex-chat-history-side';
 
 function historySideSnapshot(): HistorySide {
-  return window.localStorage.getItem(HISTORY_SIDE_KEY) === 'left'
-    ? 'left'
-    : 'right';
+  try {
+    return window.localStorage?.getItem(HISTORY_SIDE_KEY) === 'left'
+      ? 'left'
+      : 'right';
+  } catch {
+    return 'right';
+  }
 }
 
 function subscribeHistorySide(onStoreChange: () => void) {
@@ -151,7 +162,11 @@ function subscribeHistorySide(onStoreChange: () => void) {
 }
 
 function storeHistorySide(side: HistorySide) {
-  window.localStorage.setItem(HISTORY_SIDE_KEY, side);
+  try {
+    window.localStorage?.setItem(HISTORY_SIDE_KEY, side);
+  } catch {
+    // Ignore quota / privacy-mode failures; in-memory UI still updates.
+  }
   window.dispatchEvent(new Event(HISTORY_SIDE_EVENT));
 }
 
@@ -186,13 +201,14 @@ type ChatClientProps = {
   initialConversations: ConversationSummary[];
   providerConnected: boolean;
   connectedProviders: Array<{
-    provider: 'OPENAI' | 'ANTHROPIC' | 'GOOGLE' | 'XAI';
+    provider: AiProviderId;
     defaultModel: string;
     enabledModels: string[];
   }>;
   defaultModel: string | null;
   models: ProviderModel[];
   initialFiles: StoredFile[];
+  mcpServers?: McpServerStatus[];
   isAdmin: boolean;
   firstName?: string;
   initialConversationId?: string | null;
@@ -233,6 +249,7 @@ export function ChatClient({
   defaultModel,
   models,
   initialFiles,
+  mcpServers = [],
   isAdmin,
   firstName = 'there',
   initialConversationId = null,
@@ -347,6 +364,11 @@ export function ChatClient({
   const [renamingProject, setRenamingProject] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [webSearch, setWebSearch] = useState(false);
+  const [mcpServerList, setMcpServerList] =
+    useState<McpServerStatus[]>(mcpServers);
+  const [selectedMcpServerIds, setSelectedMcpServerIds] = useState<string[]>(
+    [],
+  );
   const [compareModel, setCompareModel] = useState('');
   const [instructions, setInstructions] = useState('');
   const [instructionsOpen, setInstructionsOpen] = useState(false);
@@ -466,6 +488,27 @@ export function ChatClient({
     return () => media.removeEventListener('change', update);
   }, []);
 
+  async function refreshMcpServers() {
+    if (readOnly || publicView) return;
+    try {
+      const result = await apiFetch<{ servers: McpServerStatus[] }>(
+        '/organizations/mcp-servers',
+      );
+      if (!result.ok || !Array.isArray(result.data?.servers)) return;
+      const enabled = result.data.servers.filter((server) => server.enabled);
+      setMcpServerList(enabled);
+      setSelectedMcpServerIds((current) =>
+        current.filter((id) => enabled.some((server) => server.id === id)),
+      );
+    } catch {
+      // Keep the last known list if refresh fails.
+    }
+  }
+
+  useEffect(() => {
+    void refreshMcpServers();
+  }, []);
+
   useEffect(() => {
     const query = sidebarSearch.trim();
     const timer = window.setTimeout(async () => {
@@ -490,6 +533,11 @@ export function ChatClient({
       setActiveLeafId(initialDetail.activeLeafId ?? null);
       setInstructions(initialDetail.instructions ?? '');
       setWebSearch(Boolean(initialDetail.webSearchEnabled));
+      setSelectedMcpServerIds(
+        (initialDetail.mcpServerIds ?? []).filter((id) =>
+          mcpServerList.some((server) => server.id === id),
+        ),
+      );
       if (availableModels.some((item) => item.id === initialDetail.model)) {
         setModel(initialDetail.model);
       }
@@ -563,6 +611,11 @@ export function ChatClient({
       setActiveLeafId(result.data.activeLeafId ?? null);
       setInstructions(result.data.instructions ?? '');
       setWebSearch(Boolean(result.data.webSearchEnabled));
+      setSelectedMcpServerIds(
+        (result.data.mcpServerIds ?? []).filter((id) =>
+          mcpServerList.some((server) => server.id === id),
+        ),
+      );
       setActiveProjectId(result.data.folderId ?? activeProjectId);
       setConversations((prev) =>
         prev.map((item) =>
@@ -599,6 +652,8 @@ export function ChatClient({
     setMessages([]);
     setActiveLeafId(null);
     setInstructions('');
+    setWebSearch(false);
+    setSelectedMcpServerIds([]);
     setLiveTools([]);
     setCitations([]);
     for (const item of attachments) {
@@ -755,6 +810,7 @@ export function ChatClient({
           attachmentIds: outgoingAttachments.map((file) => file.id),
           webSearch:
             webSearch || Boolean(activeConversation?.webSearchEnabled),
+          mcpServerIds: selectedMcpServerIds,
           compareModel: compareModel || undefined,
           parentMessageId:
             activeLeafId && !activeLeafId.startsWith('temp-')
@@ -765,9 +821,12 @@ export function ChatClient({
         (event) => {
           if (event.type === 'start') {
             setActiveId(event.conversationId);
-            if (webSearch) {
+            if (webSearch || selectedMcpServerIds.length > 0) {
               void updateConversation(event.conversationId, {
-                webSearchEnabled: true,
+                ...(webSearch ? { webSearchEnabled: true } : {}),
+                ...(selectedMcpServerIds.length > 0
+                  ? { mcpServerIds: selectedMcpServerIds }
+                  : {}),
               });
             }
             setLiveTools([]);
@@ -2410,15 +2469,34 @@ export function ChatClient({
             ) : (
               <div className="space-y-8">
                 {liveTools.length || citations.length ? (
-                  <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-3">
-                    {liveTools.map((tool) => (
-                      <p key={tool.title} className="text-xs text-muted-foreground">
-                        {tool.status === 'running' ? '…' : '✓'} {tool.title}
-                        {tool.detail ? ` · ${tool.detail}` : ''}
-                      </p>
+                  <div className="space-y-2">
+                    {liveTools.map((tool, index) => (
+                      <div
+                        key={`${tool.title}-${index}`}
+                        className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/30 px-3 py-2.5"
+                      >
+                        <span className="mt-0.5 text-sm">
+                          {tool.status === 'running'
+                            ? '…'
+                            : tool.status === 'error'
+                              ? '!'
+                              : '✓'}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium">{tool.title}</p>
+                          {tool.detail ? (
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              {tool.detail}
+                            </p>
+                          ) : null}
+                        </div>
+                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                          {tool.status}
+                        </span>
+                      </div>
                     ))}
                     {citations.length ? (
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-1.5 px-0.5">
                         {citations.map((citation) =>
                           citation.url ? (
                             <a
@@ -2767,19 +2845,36 @@ export function ChatClient({
                 >
                   <MicIcon className="size-3.5" />
                 </button>
-                <DropdownMenu>
+                <DropdownMenu
+                  onOpenChange={(open) => {
+                    if (open) void refreshMcpServers();
+                  }}
+                >
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
-                      className="flex size-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-white/80 transition hover:bg-white/10 disabled:pointer-events-none disabled:opacity-40"
+                      className="relative flex size-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-white/80 transition hover:bg-white/10 disabled:pointer-events-none disabled:opacity-40"
                       disabled={sending}
                       aria-label="Chat tools"
-                      title="Web search and compare"
+                      title={
+                        selectedMcpServerIds.length > 0
+                          ? `Tools · ${selectedMcpServerIds.length} MCP selected`
+                          : 'Tools, MCP, and compare'
+                      }
                     >
                       <SlidersHorizontalIcon className="size-3.5" />
+                      {selectedMcpServerIds.length > 0 ? (
+                        <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[10px] font-semibold text-black">
+                          {selectedMcpServerIds.length}
+                        </span>
+                      ) : null}
                     </button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" side="top" className="w-56">
+                  <DropdownMenuContent
+                    align="start"
+                    side="top"
+                    className="max-h-[min(28rem,70vh)] w-72 overflow-y-auto"
+                  >
                     <DropdownMenuCheckboxItem
                       checked={webSearch}
                       onCheckedChange={(checked) => {
@@ -2793,6 +2888,61 @@ export function ChatClient({
                     >
                       Web search
                     </DropdownMenuCheckboxItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel>MCP servers</DropdownMenuLabel>
+                    {mcpServerList.length === 0 ? (
+                      <DropdownMenuItem asChild>
+                        <Link
+                          href="/dashboard/mcp"
+                          className="cursor-pointer text-xs text-muted-foreground"
+                        >
+                          {isAdmin
+                            ? 'Connect an MCP server…'
+                            : 'No MCP servers connected'}
+                        </Link>
+                      </DropdownMenuItem>
+                    ) : (
+                      mcpServerList.map((server) => {
+                        const checked = selectedMcpServerIds.includes(
+                          server.id,
+                        );
+                        const toolNames =
+                          server.tools?.map((tool) => tool.name) ?? [];
+                        return (
+                          <DropdownMenuCheckboxItem
+                            key={server.id}
+                            checked={checked}
+                            onCheckedChange={(next) => {
+                              const nextIds = next
+                                ? [...selectedMcpServerIds, server.id]
+                                : selectedMcpServerIds.filter(
+                                    (id) => id !== server.id,
+                                  );
+                              setSelectedMcpServerIds(nextIds);
+                              if (activeId) {
+                                void updateConversation(activeId, {
+                                  mcpServerIds: nextIds,
+                                });
+                              }
+                            }}
+                          >
+                            <span className="flex min-w-0 flex-col gap-0.5 py-0.5">
+                              <span>{server.name}</span>
+                              <span className="text-[11px] font-normal text-muted-foreground">
+                                {server.lastError
+                                  ? 'Error — open MCP page to fix'
+                                  : toolNames.length > 0
+                                    ? toolNames.slice(0, 6).join(', ') +
+                                      (toolNames.length > 6
+                                        ? ` +${toolNames.length - 6} more`
+                                        : '')
+                                    : `${server.toolCount ?? 0} tools`}
+                              </span>
+                            </span>
+                          </DropdownMenuCheckboxItem>
+                        );
+                      })
+                    )}
                     <DropdownMenuSeparator />
                     <DropdownMenuLabel>Compare</DropdownMenuLabel>
                     <DropdownMenuRadioGroup

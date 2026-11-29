@@ -39,6 +39,8 @@ const PROVIDER_OPTIONS: {
   badge: string;
   description: string;
   logo: string;
+  needsBaseUrl?: boolean;
+  apiKeyOptional?: boolean;
 }[] = [
   {
     id: 'OPENAI',
@@ -72,6 +74,48 @@ const PROVIDER_OPTIONS: {
       'Grok models for direct, quick chat once an xAI key is connected.',
     logo: '/brand/providers/xai.svg',
   },
+  {
+    id: 'GROQ',
+    label: 'Groq',
+    badge: 'Fast',
+    description:
+      'Low-latency Llama and open models through Groq’s OpenAI-compatible API.',
+    logo: '/brand/providers/groq.svg',
+  },
+  {
+    id: 'OPENROUTER',
+    label: 'OpenRouter',
+    badge: 'Gateway',
+    description:
+      'One key for many hosted models. Curated catalog models are enabled first.',
+    logo: '/brand/providers/openrouter.svg',
+  },
+  {
+    id: 'OLLAMA',
+    label: 'Ollama',
+    badge: 'Local',
+    description:
+      'Run local models via Ollama’s OpenAI-compatible endpoint on your network.',
+    logo: '/brand/providers/ollama.svg',
+    needsBaseUrl: true,
+    apiKeyOptional: true,
+  },
+  {
+    id: 'DEEPSEEK',
+    label: 'DeepSeek',
+    badge: 'Reason',
+    description:
+      'DeepSeek chat and reasoner models with an OpenAI-compatible API.',
+    logo: '/brand/providers/deepseek.svg',
+  },
+  {
+    id: 'MISTRAL',
+    label: 'Mistral',
+    badge: 'EU',
+    description:
+      'Mistral Small, Large, and Codestral for general and code-focused chat.',
+    logo: '/brand/providers/mistral.svg',
+  },
 ];
 
 type ProvidersClientProps = {
@@ -93,6 +137,7 @@ export function ProvidersClient({
   );
   const [editorMode, setEditorMode] = useState<EditorMode>(null);
   const [apiKey, setApiKey] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
   const [defaultModel, setDefaultModel] = useState('');
   const [enabledModels, setEnabledModels] = useState<string[]>([]);
   const [fieldError, setFieldError] = useState('');
@@ -122,9 +167,15 @@ export function ProvidersClient({
   function startConnect(provider: AiProviderId) {
     const providerModels = modelsFor(provider);
     const recommended = recommendedFor(provider);
+    const connected = connectedByProvider.get(provider);
+    const option = PROVIDER_OPTIONS.find((item) => item.id === provider);
     setActiveProvider(provider);
     setEditorMode('connect');
     setApiKey('');
+    setBaseUrl(
+      connected?.baseUrl ??
+        (option?.needsBaseUrl ? 'http://127.0.0.1:11434/v1' : ''),
+    );
     setDefaultModel(recommended?.id ?? '');
     setEnabledModels(providerModels.map((model) => model.id));
     setFieldError('');
@@ -156,6 +207,7 @@ export function ProvidersClient({
     setActiveProvider(null);
     setEditorMode(null);
     setApiKey('');
+    setBaseUrl('');
     setFieldError('');
   }
 
@@ -185,6 +237,7 @@ export function ProvidersClient({
       apiKey,
       defaultModel: defaultModel || undefined,
       enabledModels,
+      baseUrl: baseUrl || undefined,
     });
 
     if (!parsed.success) {
@@ -194,9 +247,13 @@ export function ProvidersClient({
 
     setPending(`connect:${activeProvider}`);
     try {
+      const payload = {
+        ...parsed.data,
+        baseUrl: parsed.data.baseUrl || undefined,
+      };
       const result = await apiFetch('/organizations/providers', {
         method: 'POST',
-        body: JSON.stringify(parsed.data),
+        body: JSON.stringify(payload),
       });
 
       if (!result.ok) {
@@ -321,7 +378,7 @@ export function ProvidersClient({
         </p>
       ) : null}
 
-      <div className="mt-8 grid gap-4 sm:grid-cols-2">
+      <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {PROVIDER_OPTIONS.map((option) => {
           const connected = connectedByProvider.get(option.id);
           return (
@@ -433,6 +490,27 @@ export function ProvidersClient({
               </p>
               {editorMode === 'connect' ? (
                 <form onSubmit={handleConnect} className="mt-2 space-y-4">
+                  {activeOption.needsBaseUrl ? (
+                    <div className="space-y-2">
+                      <Label htmlFor="provider-base-url" className="text-[#d4d4d8]">
+                        Base URL
+                      </Label>
+                      <Input
+                        id="provider-base-url"
+                        type="url"
+                        autoComplete="off"
+                        value={baseUrl}
+                        onChange={(event) => {
+                          setBaseUrl(event.target.value);
+                          setFieldError('');
+                        }}
+                        placeholder="http://127.0.0.1:11434/v1"
+                        aria-label="Base URL"
+                        disabled={pending === `connect:${activeProvider}`}
+                        className="h-10 border-white/10 bg-transparent"
+                      />
+                    </div>
+                  ) : null}
                   <div className="relative">
                     <KeyboardIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#8b8b93]" />
                     <Input
@@ -443,7 +521,11 @@ export function ProvidersClient({
                         setApiKey(event.target.value);
                         setFieldError('');
                       }}
-                      placeholder="Please enter API key"
+                      placeholder={
+                        activeOption.apiKeyOptional
+                          ? 'API key (optional for local)'
+                          : 'Please enter API key'
+                      }
                       aria-label="API key"
                       aria-invalid={fieldError ? true : undefined}
                       disabled={pending === `connect:${activeProvider}`}
@@ -473,8 +555,9 @@ export function ProvidersClient({
                     </Button>
                   </div>
                   <p className="text-xs text-[#8b8b93]">
-                    The key is validated and stored encrypted. Every model for
-                    this provider is enabled until you manage the list.
+                    {activeOption.apiKeyOptional
+                      ? 'The endpoint is checked and any key is stored encrypted. Pull matching models in Ollama before chatting.'
+                      : 'The key is validated and stored encrypted. Every model for this provider is enabled until you manage the list.'}
                   </p>
                 </form>
               ) : (
