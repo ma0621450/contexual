@@ -107,9 +107,17 @@ export class AuthService {
   }
 
   async login(user: AuthUser, res: Response) {
-    await this.sessionsService.createSession(user, res);
+    const established = await this.sessionsService.establishSession(user, res);
+    if (established.kind === 'mfa_pending') {
+      return {
+        requiresMfa: true as const,
+        totpConfirmed: established.totpConfirmed,
+        redirectTo: '/login?mfa=required',
+      };
+    }
 
     return {
+      requiresMfa: false as const,
       redirectTo: this.authCookieService.getPostAuthRedirect(user),
       user: { id: user.id, email: user.email, name: user.name },
     };
@@ -144,7 +152,17 @@ export class AuthService {
 
     const updatedUser = await this.usersService.markEmailVerified(user.id);
     await this.rateLimits.reset(RATE_LIMITS.otpVerifyUser, user.id);
-    await this.sessionsService.createSession(updatedUser, res);
+    const established = await this.sessionsService.establishSession(
+      { ...updatedUser, sessionId: user.sessionId },
+      res,
+    );
+    if (established.kind === 'mfa_pending') {
+      return {
+        requiresMfa: true as const,
+        totpConfirmed: established.totpConfirmed,
+        redirectTo: '/login?mfa=required',
+      };
+    }
 
     return { redirectTo: '/onboarding' };
   }
@@ -256,7 +274,9 @@ export class AuthService {
       file.mimetype,
     );
     if (existing?.avatarStorageKey && existing.avatarStorageKey !== key) {
-      await this.storage.remove(existing.avatarStorageKey).catch(() => undefined);
+      await this.storage
+        .remove(existing.avatarStorageKey)
+        .catch(() => undefined);
     }
     return this.profileFor(updatedUser);
   }
@@ -323,8 +343,12 @@ export class AuthService {
     return this.sessionsService.refresh(refreshToken, res);
   }
 
-  async logout(refreshToken: string | undefined, res: Response) {
-    return this.sessionsService.logout(refreshToken, res);
+  async logout(
+    refreshToken: string | undefined,
+    res: Response,
+    pendingToken?: string,
+  ) {
+    return this.sessionsService.logout(refreshToken, res, pendingToken);
   }
 
   getMe(user: AuthUser) {

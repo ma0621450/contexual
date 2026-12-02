@@ -1,5 +1,8 @@
 import {
+  IsBoolean,
   IsEmail,
+  IsIn,
+  IsOptional,
   IsString,
   Matches,
   MaxLength,
@@ -61,6 +64,68 @@ export class UpdateProfileDto {
   @MinLength(1)
   @MaxLength(100)
   name!: string;
+}
+
+export class MfaCodeDto {
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'Authentication code must be six digits' })
+  code!: string;
+}
+
+export class MfaRecoveryCodeDto {
+  @IsString()
+  @MinLength(8)
+  @MaxLength(64)
+  code!: string;
+}
+
+export class MfaReauthDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  currentPassword?: string;
+
+  @IsString()
+  @MinLength(6)
+  @MaxLength(64)
+  code!: string;
+
+  @IsIn(['totp', 'recovery'])
+  method!: 'totp' | 'recovery';
+}
+
+export class AdminMfaResetDto {
+  @IsEmail()
+  email!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  currentPassword!: string;
+}
+
+export class ChoosePasswordDto {
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  newPassword!: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  @MaxLength(64)
+  code?: string;
+
+  @IsOptional()
+  @IsIn(['totp', 'recovery'])
+  method?: 'totp' | 'recovery';
+}
+
+export class MfaStepUpDto {
+  @IsOptional()
+  @IsBoolean()
+  enroll?: boolean;
 }
 
 export class ChangePasswordDto {

@@ -75,6 +75,37 @@ export class MailService {
     });
   }
 
+  async sendMfaResetNotice(params: {
+    to: string;
+    name: string;
+    organizationNames: string[];
+    actorName: string;
+    idempotencyKey: string;
+  }): Promise<void> {
+    const names = params.organizationNames.join(', ');
+    await this.send({
+      to: params.to,
+      idempotencyKey: params.idempotencyKey,
+      subject: 'Your Promplex authenticator was reset',
+      text: `Hi ${params.name},\n\n${params.actorName} reset two-step verification for your entire Promplex account, not only one workspace. This covers ${names}. Your other sessions were signed out. Sign in again and set up an authenticator if you are asked for a code.\n\nIf you did not expect this, contact an admin of each workspace you belong to.\n`,
+      html: `<p>Hi ${this.escapeHtml(params.name)},</p><p>${this.escapeHtml(params.actorName)} reset two-step verification for your <strong>entire Promplex account</strong>, not only one workspace. This covers ${this.escapeHtml(names)}. Your other sessions were signed out.</p><p>If you did not expect this, contact an admin of each workspace you belong to.</p>`,
+    });
+  }
+
+  async sendMfaDisabledNotice(params: {
+    to: string;
+    name: string;
+    idempotencyKey: string;
+  }): Promise<void> {
+    await this.send({
+      to: params.to,
+      idempotencyKey: params.idempotencyKey,
+      subject: 'Two-step verification was turned off',
+      text: `Hi ${params.name},\n\nTwo-step verification was turned off on your Promplex account and your sessions were signed out. If you did not do this, reset your password and contact your organization admin.\n`,
+      html: `<p>Hi ${this.escapeHtml(params.name)},</p><p>Two-step verification was turned off on your Promplex account and your sessions were signed out.</p><p>If you did not do this, reset your password and contact your organization admin.</p>`,
+    });
+  }
+
   private async send(params: SendMailParams): Promise<void> {
     if (!this.isConfigured()) {
       if (this.config.get<string>('NODE_ENV') === 'production') {

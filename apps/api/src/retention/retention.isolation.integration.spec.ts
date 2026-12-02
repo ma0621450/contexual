@@ -1,9 +1,8 @@
-import { readFileSync } from 'fs';
-import { join } from 'path';
 import { AiProvider, createPrismaClient } from '@contexual/database';
+import { loadTestDatabaseUrl } from '../test-database';
 import { RetentionService } from './retention.service';
 
-const databaseUrl = loadDatabaseUrl();
+const databaseUrl = loadTestDatabaseUrl();
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
 
 describeWithDatabase('retention isolation against PostgreSQL', () => {
@@ -202,21 +201,3 @@ describeWithDatabase('retention isolation against PostgreSQL', () => {
     expect(crossed).toBeNull();
   });
 });
-
-function loadDatabaseUrl() {
-  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
-  try {
-    const envFile = readFileSync(
-      join(__dirname, '../../../../packages/database/.env'),
-      'utf8',
-    );
-    const match = envFile.match(/^DATABASE_URL="?([^"\r\n]+)"?/m);
-    if (match?.[1]) {
-      process.env.DATABASE_URL = match[1];
-      return match[1];
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}

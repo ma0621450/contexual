@@ -61,6 +61,31 @@ describe('RateLimitService', () => {
     });
   });
 
+  it('keeps a shared user bucket at five successes when requests overlap', async () => {
+    const userRule: RateLimitRule = {
+      name: 'customer-mfa-fail:user',
+      limit: 5,
+      windowMs: 15 * 60_000,
+    };
+    let count = 0;
+    prisma.$queryRaw.mockImplementation(() => {
+      count += 1;
+      return Promise.resolve([row(count)]);
+    });
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 8 }, () => service.consume(userRule, 'user-1')),
+    );
+
+    expect(
+      results.filter((result) => result.status === 'fulfilled'),
+    ).toHaveLength(5);
+    expect(
+      results.filter((result) => result.status === 'rejected'),
+    ).toHaveLength(3);
+    expect(count).toBe(8);
+  });
+
   it('fails closed when the store is unavailable', async () => {
     prisma.$queryRaw.mockRejectedValue(new Error('relation does not exist'));
 

@@ -197,6 +197,15 @@
   }
 }
 
+/*
+ * The dashboard shell is exactly one viewport tall and scrolls in <main>.
+ * Chrome still lets the root scroller include that content unless the
+ * document itself is clipped while the shell is on the page.
+ */
+html:has(.bg-shell-bg) {
+  overflow: clip;
+}
+
 @layer base {
   * {
     @apply border-border;

@@ -17,6 +17,8 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { getUtcMonthStart } from '../common/usage/usage-period';
 import { MailService } from '../mail/mail.service';
+import { assertAdminDepartureAllowed } from '../customer-mfa/organization-mfa-invariant';
+import { lockUserRow } from '../database/lock-user';
 import { PrismaService } from '../database/prisma.service';
 import { generateInviteEmailProof } from '../onboarding/invite-proof';
 import { getPlanLimits } from '../organizations/plan-limits';
@@ -278,9 +280,18 @@ export class MembersService {
       await this.assertNotLastAdmin(organizationId, targetUserId);
     }
 
-    await this.prisma.membership.update({
-      where: { id: membership.id },
-      data: { role },
+    await this.prisma.$transaction(async (tx) => {
+      await lockUserRow(tx, targetUserId);
+      if (
+        membership.role === MembershipRole.ADMIN &&
+        role !== MembershipRole.ADMIN
+      ) {
+        await assertAdminDepartureAllowed(tx, organizationId, targetUserId);
+      }
+      await tx.membership.update({
+        where: { id: membership.id },
+        data: { role },
+      });
     });
 
     await this.auditService.record({
@@ -314,6 +325,10 @@ export class MembersService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      await lockUserRow(tx, targetUserId);
+      if (membership.role === MembershipRole.ADMIN) {
+        await assertAdminDepartureAllowed(tx, organizationId, targetUserId);
+      }
       await tx.membership.delete({ where: { id: membership.id } });
 
       await tx.user.updateMany({
@@ -361,6 +376,10 @@ export class MembersService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      await lockUserRow(tx, targetUserId);
+      if (suspended && membership.role === MembershipRole.ADMIN) {
+        await assertAdminDepartureAllowed(tx, organizationId, targetUserId);
+      }
       await tx.membership.update({
         where: { id: membership.id },
         data: { suspended },

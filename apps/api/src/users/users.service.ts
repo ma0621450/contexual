@@ -83,6 +83,7 @@ export class UsersService {
         email: email.toLowerCase(),
         passwordHash,
         googleSub,
+        hasChosenPassword: false,
         emailVerifiedAt: new Date(),
       },
       include: { memberships: MEMBERSHIP_SELECT },
@@ -189,6 +190,7 @@ export class UsersService {
       where: { id: userId },
       data: {
         passwordHash,
+        hasChosenPassword: true,
         passwordResetTokenHash: null,
         passwordResetTokenExpiresAt: null,
         sessionVersion: { increment: 1 },
@@ -292,8 +294,25 @@ export class UsersService {
     };
   }
 
-  toProfile(user: AuthUser, hasAvatar = false) {
+  async toProfile(user: AuthUser, hasAvatar = false) {
     const activeMembership = getActiveMembership(user);
+    const [mfa, account] = await Promise.all([
+      this.prisma.userMfa.findUnique({
+        where: { userId: user.id },
+        select: { totpConfirmedAt: true },
+      }),
+      this.prisma.user.findUnique({
+        where: { id: user.id },
+        select: { hasChosenPassword: true, googleSub: true },
+      }),
+    ]);
+    const hasChosenPassword = account?.hasChosenPassword ?? true;
+    const mfaReauthentication = hasChosenPassword
+      ? ('password' as const)
+      : account?.googleSub
+        ? ('google' as const)
+        : ('unavailable' as const);
+    const passwordSetupAvailable = Boolean(account?.googleSub);
 
     return {
       id: user.id,
@@ -304,6 +323,10 @@ export class UsersService {
       role: activeMembership?.role ?? null,
       memberships: user.memberships,
       hasAvatar,
+      authenticatorConfirmed: mfa?.totpConfirmedAt != null,
+      hasChosenPassword,
+      mfaReauthentication,
+      passwordSetupAvailable,
       // Surfaced so the client can display a persistent impersonation notice.
       isImpersonated: user.impersonation !== undefined,
     };

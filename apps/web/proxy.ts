@@ -5,6 +5,7 @@ import {
   REFRESH_TOKEN_COOKIE,
 } from '@/lib/auth/constants';
 import { verifyAccessToken } from '@/lib/auth/jwt';
+import { isMfaLoginStep } from '@/lib/auth/mfa';
 import {
   getInviteReturnPath,
   getSafeInternalReturnPath,
@@ -115,9 +116,14 @@ export async function proxy(request: NextRequest) {
   const accessToken = request.cookies.get(ACCESS_TOKEN_COOKIE)?.value;
   const payload = accessToken ? await verifyAccessToken(accessToken) : null;
   const isAuthenticated = payload !== null;
+  const mfaStep = isMfaLoginStep(pathname, request.nextUrl.searchParams.get('mfa'));
   let refreshResult: RefreshResult = 'not-attempted';
 
-  if (!isAuthenticated && request.cookies.has(REFRESH_TOKEN_COOKIE)) {
+  if (
+    !isAuthenticated &&
+    !mfaStep &&
+    request.cookies.has(REFRESH_TOKEN_COOKIE)
+  ) {
     const refresh = await refreshAndRetry(request);
     refreshResult = refresh.result;
     if (refresh.response) {
@@ -125,7 +131,7 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  if (isAuthenticated && matchesRoute(pathname, PUBLIC_ROUTES)) {
+  if (isAuthenticated && !mfaStep && matchesRoute(pathname, PUBLIC_ROUTES)) {
     const redirectTo = !payload.emailVerified
       ? '/verify-email'
       : !payload.hasMembership
@@ -190,5 +196,8 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+  // `/_next/*` includes the development HMR socket. Matching it in the proxy
+  // turns the upgrade into a normal response, so the client runtime never
+  // finishes and page effects do not run.
+  matcher: ['/((?!_next/|favicon.ico).*)'],
 };

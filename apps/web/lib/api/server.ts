@@ -21,6 +21,10 @@ export type CurrentUser = {
   }[];
   hasAvatar?: boolean;
   isImpersonated?: boolean;
+  authenticatorConfirmed?: boolean;
+  hasChosenPassword?: boolean;
+  mfaReauthentication?: 'password' | 'google' | 'unavailable';
+  passwordSetupAvailable?: boolean;
 };
 
 export type MemoryPreferences = {

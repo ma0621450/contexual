@@ -1,4 +1,3 @@
-import { readFileSync } from 'fs';
 import { promises as fs } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -21,13 +20,14 @@ import {
   OrganizationExportJobStatus,
   createPrismaClient,
 } from '@contexual/database';
+import { loadTestDatabaseUrl } from '../test-database';
 import { StorageService } from '../files/storage.service';
 import { exportObjectKey } from './export-key';
 import { OrganizationArchiveWriter } from './organization-archive.writer';
 import { OrganizationDataService } from './organization-data.service';
 import { OrganizationExportService } from './organization-export.service';
 
-const databaseUrl = loadDatabaseUrl();
+const databaseUrl = loadTestDatabaseUrl();
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
 
 describeWithDatabase('organization export worker against PostgreSQL', () => {
@@ -787,22 +787,4 @@ function unzip(buffer: Buffer): Promise<Map<string, string>> {
       zipfile.readEntry();
     });
   });
-}
-
-function loadDatabaseUrl() {
-  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
-  try {
-    const envFile = readFileSync(
-      join(__dirname, '../../../../packages/database/.env'),
-      'utf8',
-    );
-    const match = envFile.match(/^DATABASE_URL="?([^"\r\n]+)"?/m);
-    if (match?.[1]) {
-      process.env.DATABASE_URL = match[1];
-      return match[1];
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
 }

@@ -96,7 +96,7 @@ export function DashboardShell({
   const crumbs = dashboardCrumbs(pathname, isAdmin);
 
   return (
-    <div className="flex h-dvh flex-col bg-shell-bg text-shell-text">
+    <div className="fixed inset-0 flex flex-col overflow-hidden bg-shell-bg text-shell-text">
       {banner}
       <div className="flex min-h-0 flex-1 gap-3 p-[17px]">
         {mobileOpen ? (
@@ -194,7 +194,7 @@ export function DashboardShell({
           </button>
         </aside>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
           <header className="flex h-[50px] shrink-0 items-center gap-3 rounded-[8px] bg-shell-panel px-3.5">
             <button
               type="button"

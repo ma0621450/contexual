@@ -172,6 +172,14 @@ enum OrganizationDeletionStatus {
   FAILED
 }
 
+enum AuditOutboxStatus {
+  PENDING
+  PROCESSING
+  RETRY
+  DELIVERED
+  FAILED
+}
+
 enum EmailOutboxStatus {
   PENDING
   PROCESSING
@@ -184,6 +192,12 @@ model User {
   id              String    @id @default(cuid())
   email           String    @unique
   passwordHash    String
+  /// True after the person chose a password. Google-only accounts created
+  /// after this column existed store false. Existing rows stay true.
+  /// A linked Google identity is not proof that no password was chosen,
+  /// because a password account can link Google later. Those rows are not
+  /// reclassified.
+  hasChosenPassword Boolean @default(true)
   /// Google `sub` for accounts that sign in with Google. Null for password-only users.
   googleSub       String?   @unique
   name            String
@@ -212,6 +226,11 @@ model User {
   auditLogs                     AuditLog[]                      @relation("AuditActor")
   sentInvites                   Invite[]                        @relation("InviteSender")
   refreshTokens                 RefreshToken[]
+  mfa                           UserMfa?
+  mfaRecoveryCodes              MfaRecoveryCode[]
+  mfaRecoveryReveals            MfaRecoveryReveal[]
+  mfaGoogleReauths              MfaGoogleReauth[]
+  mfaGoogleReauthProofs         MfaGoogleReauthProof[]
   connectedProviders            OrganizationProvider[]
   connectedMcpServers           OrganizationMcpServer[]
   connectorConnections          ConnectorConnection[]           @relation("ConnectorConnectedBy")
@@ -239,6 +258,9 @@ model Organization {
   conversationRetentionDays Int?
   /// Null keeps uploaded files until someone deletes them.
   fileRetentionDays         Int?
+  /// Members must complete customer TOTP before a full session is usable.
+  /// Existing workspaces stay off. This migration does not enable enforcement.
+  enforceMfa                Boolean              @default(false)
 
   planTier               PlanTier @default(FREE)
   maxMembers             Int      @default(3)
@@ -805,17 +827,137 @@ model AuditLog {
   @@index([organizationId, createdAt])
 }
 
+/// Intent to write an AuditLog, committed with the change it describes.
+/// A worker retries until the log row exists. Delivery is idempotent.
+model AuditOutbox {
+  id             String            @id @default(cuid())
+  idempotencyKey String            @unique
+  organizationId String
+  actorId        String?
+  action         String
+  details        Json
+  status         AuditOutboxStatus @default(PENDING)
+  attempts       Int               @default(0)
+  maxAttempts    Int               @default(8)
+  runAfter       DateTime          @default(now())
+  lockedAt       DateTime?
+  lockedBy       String?
+  lastError      String?
+  deliveredAt    DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@index([status, runAfter])
+  @@index([lockedAt])
+}
+
+/// Strength of a customer credential. Refresh reads this from the row and
+/// never writes a stronger value over a weaker one.
+enum SessionAssurance {
+  /// Normal session issued from a first factor. Not proof of MFA.
+  PASSWORD
+  /// First factor accepted while MFA is still incomplete. Not a full session.
+  MFA_PENDING
+  /// TOTP or a recovery code was accepted for this credential.
+  MFA_VERIFIED
+}
+
 model RefreshToken {
   id        String    @id @default(cuid())
   userId    String
   tokenHash String    @unique
+  /// Existing credentials are normal sessions. They are not MFA-verified.
+  assurance SessionAssurance @default(PASSWORD)
   revokedAt DateTime?
+  /// Set when step-up replaces this credential with a pending challenge.
+  /// Presenting the old cookie is not refresh-token reuse.
+  replacedBySessionId String?
   expiresAt DateTime
   createdAt DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+/// Customer authenticator enrollment. Separate from PlatformAdmin so staff
+/// TOTP and tenant TOTP never share a secret or a cookie.
+model UserMfa {
+  id                   String    @id @default(cuid())
+  userId               String    @unique
+  totpSecretCiphertext String
+  totpSecretIv         String
+  totpConfirmedAt      DateTime?
+  /// Highest TOTP time-step already accepted. A code at or below this is a replay.
+  lastAcceptedTotpStep Int?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// One-time customer recovery codes. Only the hash is stored.
+model MfaRecoveryCode {
+  id            String    @id @default(cuid())
+  userId        String
+  codeHash      String    @unique
+  usedAt        DateTime?
+  invalidatedAt DateTime?
+  createdAt     DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+/// Encrypted plaintext recovery codes for a few minutes after enrollment.
+/// Bound to the verified session that was issued with them. Consumed once.
+model MfaRecoveryReveal {
+  id         String    @id @default(cuid())
+  userId     String
+  sessionId  String
+  ciphertext String
+  iv         String
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, sessionId])
+  @@index([expiresAt])
+}
+
+/// One-time Google nonce for MFA management. Not a sign-in session.
+model MfaGoogleReauth {
+  id         String    @id @default(cuid())
+  userId     String
+  nonceHash  String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+/// Short-lived proof that this user just passed Google reauthentication.
+model MfaGoogleReauthProof {
+  id         String    @id @default(cuid())
+  userId     String
+  tokenHash  String    @unique
+  /// `mfa` proofs cannot choose a password. `password_setup` proofs cannot
+  /// disable MFA or replace recovery codes.
+  purpose    String    @default("mfa")
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
 }
 
 /// Platform staff, with credentials of their own and no relation to User. A

@@ -74,21 +74,22 @@ function runPython(code: string): Promise<string> {
     if (!worker) {
       return Promise.reject(new Error(result.error || 'Python sandbox failed'));
     }
+    const sandboxWorker = worker;
 
     return new Promise((resolve, reject) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const timer = window.setTimeout(() => {
-        worker.removeEventListener('message', onMessage);
-        reject(new Error('Timed out after 45s'));
-      }, 45_000);
-
-      function onMessage(event: MessageEvent) {
+      let timer = 0;
+      const onMessage = (event: MessageEvent) => {
         if (event.data?.id !== id) return;
         window.clearTimeout(timer);
-        worker.removeEventListener('message', onMessage);
+        sandboxWorker.removeEventListener('message', onMessage);
         if (event.data.ok) resolve(event.data.output || '(no output)');
         else reject(new Error(event.data.output));
-      }
+      };
+      timer = window.setTimeout(() => {
+        sandboxWorker.removeEventListener('message', onMessage);
+        reject(new Error('Timed out after 45s'));
+      }, 45_000);
 
       worker.addEventListener('message', onMessage);
       worker.postMessage({ id, wrapped });

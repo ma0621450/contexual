@@ -7,11 +7,16 @@ const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
   refresh: vi.fn(),
   replace: vi.fn(),
+  push: vi.fn(),
 }));
 
 vi.mock('@/lib/api/client', () => ({ apiFetch: mocks.apiFetch }));
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ refresh: mocks.refresh, replace: mocks.replace }),
+  useRouter: () => ({
+    refresh: mocks.refresh,
+    replace: mocks.replace,
+    push: mocks.push,
+  }),
 }));
 
 describe('SettingsClient validation', () => {
@@ -59,6 +64,23 @@ describe('SettingsClient validation', () => {
 
   it('lets an admin save public sharing and keeps the control read-only for members', async () => {
     const sharing = { policy: 'ENABLED' as const, maxExpiry: 'UNLIMITED' as const };
+    mocks.apiFetch.mockImplementation((path: string) => {
+      if (path === '/organizations/mfa-enforcement') {
+        return Promise.resolve({
+          ok: true,
+          data: {
+            enforceMfa: false,
+            activeMemberCount: 1,
+            confirmedMemberCount: 1,
+            unenrolledMemberCount: 0,
+            canEnable: true,
+            reason: null,
+            reasonCode: null,
+          },
+        });
+      }
+      return Promise.resolve({ ok: true, data: sharing });
+    });
     const { rerender } = render(
       <SettingsClient
         name="Admin"
@@ -68,7 +90,8 @@ describe('SettingsClient validation', () => {
       />,
     );
     expect(screen.getByRole('heading', { name: 'Security & Privacy' })).toBeInTheDocument();
-    mocks.apiFetch.mockResolvedValueOnce({ ok: true, data: sharing });
+    expect(screen.getByRole('heading', { name: 'Two-step verification' })).toBeInTheDocument();
+    expect(screen.getByText('Workspace MFA enforcement')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('radio', { name: /Workspace only/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Save sharing settings' }));
     expect(mocks.apiFetch).toHaveBeenCalledWith(
@@ -114,10 +137,8 @@ describe('SettingsClient validation', () => {
       />,
     );
 
-    await userEvent.selectOptions(
-      screen.getByLabelText('Conversation retention'),
-      '30',
-    );
+    await userEvent.click(screen.getByLabelText('Conversation retention'));
+    await userEvent.click(await screen.findByRole('option', { name: '30 days' }));
     expect(
       await screen.findByText(/permanently deletes 2 conversations and 1 files/),
     ).toBeInTheDocument();
@@ -151,5 +172,219 @@ describe('SettingsClient validation', () => {
     expect(screen.getByLabelText('Uploaded file retention')).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Save retention settings' })).toBeNull();
     expect(screen.getByText(/Saved memories are kept/)).toBeInTheDocument();
+  });
+
+  it('starts authenticator setup and returns to settings without enabling enforcement', async () => {
+    mocks.apiFetch.mockResolvedValue({
+      ok: true,
+      data: { requiresMfa: true, totpConfirmed: false },
+    });
+    render(
+      <SettingsClient
+        name="Admin"
+        email="admin@example.com"
+        hasAvatar={false}
+        isAdmin
+        authenticatorConfirmed={false}
+      />,
+    );
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Set up authenticator' }),
+    );
+
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+      '/auth/mfa/step-up',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ enroll: true }),
+      }),
+    );
+    expect(mocks.push).toHaveBeenCalledWith(
+      '/login?mfa=required&setup=1&from=%2Fdashboard%2Fsettings',
+    );
+    expect(mocks.apiFetch.mock.calls.map((call) => call[0])).not.toContain(
+      '/organizations/mfa-enforcement/enable',
+    );
+  });
+
+  it('asks for a password and a current code before disabling an authenticator', async () => {
+    mocks.apiFetch.mockResolvedValue({
+      ok: true,
+      data: { disabled: true, requiresLogin: true, notified: true },
+    });
+    render(
+      <SettingsClient name="Member" email="member@example.com" hasAvatar={false} />,
+    );
+
+    expect(
+      screen.queryByRole('button', { name: 'Reset teammate authenticator' }),
+    ).toBeNull();
+    expect(
+      screen.getByText(
+        'Only an active administrator can manage MFA enforcement for this workspace.',
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Disable authenticator' }),
+    );
+    expect(
+      screen.getByText('Enter your password and a current code.'),
+    ).toBeInTheDocument();
+    expect(mocks.apiFetch).not.toHaveBeenCalled();
+
+    await userEvent.type(screen.getByLabelText('Current password'), 'secret-pass');
+    await userEvent.type(screen.getByLabelText('Authenticator code'), '123456');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Disable authenticator' }),
+    );
+
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+      '/auth/mfa/account/disable',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          currentPassword: 'secret-pass',
+          code: '123456',
+          method: 'totp',
+        }),
+      }),
+    );
+    expect(mocks.replace).toHaveBeenCalledWith('/login');
+  });
+
+  it('shows authenticator status and password reauthentication when a password was chosen', () => {
+    render(
+      <SettingsClient
+        name="Member"
+        email="member@example.com"
+        hasAvatar={false}
+        authenticatorConfirmed
+        mfaReauthentication="password"
+      />,
+    );
+    expect(screen.getByText('Status: Enabled')).toBeInTheDocument();
+    expect(screen.getByLabelText('Current password')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Confirm with Google' })).toBeNull();
+  });
+
+  it('shows a not-enabled state without the disable form', () => {
+    render(
+      <SettingsClient
+        name="Member"
+        email="member@example.com"
+        hasAvatar={false}
+        authenticatorConfirmed={false}
+        mfaReauthentication="password"
+      />,
+    );
+    expect(screen.getByText('Status: Not enabled')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Disable authenticator' })).toBeNull();
+  });
+
+  it('asks a Google-only account to confirm with Google and then a current code', async () => {
+    const { rerender } = render(
+      <SettingsClient
+        name="Member"
+        email="member@example.com"
+        hasAvatar={false}
+        authenticatorConfirmed
+        mfaReauthentication="google"
+      />,
+    );
+    expect(screen.getByRole('link', { name: 'Confirm with Google' })).toHaveAttribute(
+      'href',
+      '/api/auth/mfa/account/google',
+    );
+    expect(screen.queryByLabelText('Current password')).toBeNull();
+
+    rerender(
+      <SettingsClient
+        name="Member"
+        email="member@example.com"
+        hasAvatar={false}
+        authenticatorConfirmed
+        mfaReauthentication="google"
+        googleReauthState="rejected"
+      />,
+    );
+    expect(screen.getByText('Google confirmation failed. Try again.')).toBeInTheDocument();
+
+    mocks.apiFetch.mockResolvedValue({
+      ok: false,
+      error: 'Invalid authentication code',
+    });
+    rerender(
+      <SettingsClient
+        name="Member"
+        email="member@example.com"
+        hasAvatar={false}
+        authenticatorConfirmed
+        mfaReauthentication="google"
+        googleReauthState="confirmed"
+      />,
+    );
+    expect(screen.getByText('Google confirmation is ready.')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Authenticator code'), '123456');
+    await userEvent.click(screen.getByRole('button', { name: 'Disable authenticator' }));
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+      '/auth/mfa/account/disable',
+      expect.objectContaining({
+        body: JSON.stringify({ code: '123456', method: 'totp' }),
+      }),
+    );
+    expect(screen.getByText('Invalid authentication code')).toBeInTheDocument();
+  });
+
+  it('keeps password reauthentication and offers Google password setup for a linked account', async () => {
+    const { rerender } = render(
+      <SettingsClient
+        name="Member"
+        email="member@example.com"
+        hasAvatar={false}
+        authenticatorConfirmed
+        mfaReauthentication="password"
+        passwordSetupAvailable
+      />,
+    );
+    expect(screen.getByLabelText('Current password')).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', {
+        name: 'Confirm with Google to choose a password',
+      }),
+    ).toHaveAttribute('href', '/api/auth/mfa/account/google-password');
+
+    rerender(
+      <SettingsClient
+        name="Member"
+        email="member@example.com"
+        hasAvatar={false}
+        authenticatorConfirmed
+        mfaReauthentication="password"
+        passwordSetupAvailable
+        passwordGoogleState="confirmed"
+      />,
+    );
+    mocks.apiFetch.mockResolvedValue({
+      ok: true,
+      data: { requiresLogin: true },
+    });
+    await userEvent.type(screen.getByLabelText('New password'), 'fresh-password');
+    await userEvent.type(
+      screen.getByLabelText('Current authenticator code'),
+      '123456',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Choose password' }));
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+      '/auth/mfa/account/choose-password',
+      expect.objectContaining({
+        body: JSON.stringify({
+          newPassword: 'fresh-password',
+          code: '123456',
+          method: 'totp',
+        }),
+      }),
+    );
+    expect(screen.getByLabelText('Current password')).toBeInTheDocument();
   });
 });

@@ -69,6 +69,29 @@ test('onboarding creates a workspace and file lifecycle is visible', async ({
   await expect(row).toContainText(/Waiting for scan|Scanning|Processing|Ready/);
 });
 
+test('an administrator sees disabled workspace MFA and cannot enable it without verification', async ({
+  page,
+  context,
+}) => {
+  const email = `pw-mfa-${Date.now()}@example.com`;
+  await registerVerified(context, email, 'Playwright Admin');
+  await createOrganization(context, 'Playwright MFA Workspace');
+  await context.request.post(`${apiBase}/auth/logout`);
+
+  await page.goto('/login');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill('password123');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+
+  await page.goto('/dashboard/settings');
+  await expect(page.getByText('MFA enforcement is disabled.')).toBeVisible();
+  await page.getByRole('button', { name: 'Enable enforcement' }).click();
+  await page.getByRole('button', { name: 'Confirm and enable' }).click();
+  await expect(page.getByText(/Verification has not started/)).toBeVisible();
+  await expect(page.getByText('MFA enforcement is disabled.')).toBeVisible();
+});
+
 test('member navigation excludes admin audit access', async ({
   browser,
   context,

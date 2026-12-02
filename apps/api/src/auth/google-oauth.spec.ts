@@ -117,6 +117,34 @@ describe('Google OAuth helpers', () => {
         now,
       }),
     ).toThrow('signing key');
+
+    const nonceToken = signedToken({
+      iss: 'https://accounts.google.com',
+      aud: 'client-id',
+      exp: now + 60,
+      sub: 'sub-1',
+      email: 'ada@example.com',
+      email_verified: true,
+      nonce: 'expected-nonce',
+    });
+    expect(() =>
+      verifyGoogleIdToken({
+        idToken: nonceToken.token,
+        clientId: 'client-id',
+        keys: [nonceToken.jwk],
+        now,
+        nonce: 'other-nonce',
+      }),
+    ).toThrow('claims are invalid');
+    expect(
+      verifyGoogleIdToken({
+        idToken: nonceToken.token,
+        clientId: 'client-id',
+        keys: [nonceToken.jwk],
+        now,
+        nonce: 'expected-nonce',
+      }).sub,
+    ).toBe('sub-1');
   });
 
   it('creates a new account only for a verified unknown email', () => {

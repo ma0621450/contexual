@@ -1,5 +1,3 @@
-import { readFileSync } from 'fs';
-import { join } from 'path';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import {
   MembershipRole,
@@ -7,12 +5,13 @@ import {
   createPrismaClient,
 } from '@contexual/database';
 import { hashPassword } from '../auth/auth.utils';
+import { loadTestDatabaseUrl } from '../test-database';
 import {
   ORGANIZATION_DELETION_GRACE_MS,
   OrganizationDataService,
 } from './organization-data.service';
 
-const databaseUrl = loadDatabaseUrl();
+const databaseUrl = loadTestDatabaseUrl();
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
 const PASSWORD = 'correct-horse-battery';
 
@@ -382,21 +381,3 @@ describeWithDatabase('organization data requests against PostgreSQL', () => {
     expect(organization?.slug).toBe(slugA);
   });
 });
-
-function loadDatabaseUrl() {
-  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
-  try {
-    const envFile = readFileSync(
-      join(__dirname, '../../../../packages/database/.env'),
-      'utf8',
-    );
-    const match = envFile.match(/^DATABASE_URL="?([^"\r\n]+)"?/m);
-    if (match?.[1]) {
-      process.env.DATABASE_URL = match[1];
-      return match[1];
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}

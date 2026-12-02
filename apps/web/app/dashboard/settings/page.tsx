@@ -4,9 +4,19 @@ import {
   getRetentionSettings,
   getSharingSettings,
 } from '@/lib/api/server';
+import { organizationMfaAction } from '@/lib/auth/organization-mfa';
 import { SettingsClient } from './SettingsClient';
 
-export default async function SettingsPage() {
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    mfaGoogle?: string;
+    passwordGoogle?: string;
+    mfaAction?: string;
+  }>;
+}) {
+  const params = await searchParams;
   const user = await getCurrentUser();
   if (!user) redirect('/login');
   if (!user.emailVerifiedAt) redirect('/verify-email');
@@ -26,6 +36,12 @@ export default async function SettingsPage() {
       isAdmin={user.role === 'ADMIN'}
       sharing={sharing}
       retention={retention}
+      authenticatorConfirmed={user.authenticatorConfirmed}
+      mfaReauthentication={user.mfaReauthentication}
+      googleReauthState={params.mfaGoogle}
+      passwordSetupAvailable={user.passwordSetupAvailable}
+      passwordGoogleState={params.passwordGoogle}
+      mfaAction={organizationMfaAction(params.mfaAction)}
     />
   );
 }

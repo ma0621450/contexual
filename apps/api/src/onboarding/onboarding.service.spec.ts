@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { InviteStatus } from '@contexual/database';
 import { OnboardingService } from './onboarding.service';
@@ -16,8 +17,10 @@ describe('OnboardingService invitations', () => {
     membership: { count: jest.fn(), create: jest.fn() },
     user: {
       create: jest.fn<Promise<{ id: string }>, [{ data: UserCreateData }]>(),
+      update: jest.fn(),
     },
     auditLog: { create: jest.fn() },
+    $queryRaw: jest.fn(),
   };
   const prisma = {
     invite: {
@@ -41,13 +44,17 @@ describe('OnboardingService invitations', () => {
     findByIdWithMembershipsOrThrow: jest.fn(),
     setEmailVerificationOtp: jest.fn(),
   };
-  const sessionsService = { createSession: jest.fn() };
+  const sessionsService = {
+    createSession: jest.fn(),
+    establishSession: jest.fn(() => ({ kind: 'full' as const })),
+  };
   const mailService = { sendVerificationOtp: jest.fn() };
   const service = new OnboardingService(
     prisma as never,
     usersService as never,
     sessionsService as never,
     mailService as never,
+    { assertCurrentSession: jest.fn() } as never,
   );
   const proof = 'emailed-proof-secret';
   const invite = {
@@ -145,6 +152,44 @@ describe('OnboardingService invitations', () => {
     expect(mailService.sendVerificationOtp).not.toHaveBeenCalled();
   });
 
+  it('does not open a dashboard session when the invited organization requires MFA', async () => {
+    sessionsService.establishSession.mockResolvedValueOnce({
+      kind: 'mfa_pending',
+      totpConfirmed: false,
+    });
+
+    await expect(
+      service.inviteSignup({ ...signup, proof }, {} as never),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        joined: true,
+        requiresMfa: true,
+        totpConfirmed: false,
+        redirectTo: '/login?mfa=required',
+      }),
+    );
+    expect(sessionsService.createSession).not.toHaveBeenCalled();
+  });
+
+  it('does not open a dashboard session when an existing user joins an enforcing organization', async () => {
+    sessionsService.establishSession.mockResolvedValueOnce({
+      kind: 'mfa_pending',
+      totpConfirmed: true,
+    });
+
+    await expect(
+      service.joinOrganization(user as never, invite.token, {} as never),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        requiresMfa: true,
+        totpConfirmed: true,
+        redirectTo: '/login?mfa=required',
+        organizationName: invite.organization.name,
+      }),
+    );
+    expect(sessionsService.createSession).not.toHaveBeenCalled();
+  });
+
   it('requires an email code when the proof is missing or wrong', async () => {
     for (const attempt of [undefined, 'wrong-proof']) {
       jest.clearAllMocks();
@@ -229,6 +274,7 @@ describe('OnboardingService workspace URLs', () => {
     {} as never,
     {} as never,
     {} as never,
+    { assertCurrentSession: jest.fn() } as never,
   );
 
   beforeEach(() => {
@@ -266,5 +312,73 @@ describe('OnboardingService workspace URLs', () => {
         {} as never,
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('OnboardingService organization switch', () => {
+  const prisma = {
+    membership: { findUnique: jest.fn() },
+    user: { update: jest.fn() },
+  };
+  const usersService = {
+    findByIdWithMembershipsOrThrow: jest.fn(),
+  };
+  const sessionsService = { refreshAccess: jest.fn() };
+  const mfaPolicy = { assertOrganizationEntry: jest.fn() };
+  const service = new OnboardingService(
+    prisma as never,
+    usersService as never,
+    sessionsService as never,
+    {} as never,
+    mfaPolicy as never,
+  );
+  const response = {} as never;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prisma.membership.findUnique.mockResolvedValue({ suspended: false });
+  });
+
+  it('refuses to switch when the current session does not satisfy MFA policy', async () => {
+    mfaPolicy.assertOrganizationEntry.mockRejectedValue(
+      new UnauthorizedException('MFA verification is required'),
+    );
+
+    await expect(
+      service.switchOrganization(
+        { id: 'user-1', sessionId: 'session-1' } as never,
+        'org-2',
+        response,
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(sessionsService.refreshAccess).not.toHaveBeenCalled();
+  });
+
+  it('keeps a normal session on the same refresh token when policy allows it', async () => {
+    const updated = { id: 'user-1', activeOrganizationId: 'org-2' };
+    mfaPolicy.assertOrganizationEntry.mockResolvedValue(undefined);
+    usersService.findByIdWithMembershipsOrThrow.mockResolvedValue(updated);
+
+    await expect(
+      service.switchOrganization(
+        { id: 'user-1', sessionId: 'session-1' } as never,
+        'org-2',
+        response,
+      ),
+    ).resolves.toEqual({ ok: true, redirectTo: '/dashboard' });
+
+    expect(mfaPolicy.assertOrganizationEntry).toHaveBeenCalledWith(
+      'user-1',
+      'session-1',
+      'org-2',
+      { impersonated: false },
+    );
+    expect(sessionsService.refreshAccess).toHaveBeenCalledWith(
+      updated,
+      response,
+      'session-1',
+    );
   });
 });

@@ -31,7 +31,7 @@ import {
 } from './dto/auth.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { LocalAuthGuard } from './guards/local-auth.guard';
-import { REFRESH_TOKEN_COOKIE } from './auth.types';
+import { MFA_PENDING_COOKIE, REFRESH_TOKEN_COOKIE } from './auth.types';
 import { clientIp } from '../config/trust-proxy';
 import type { AuthUser } from './auth.types';
 
@@ -50,7 +50,15 @@ export class AuthController {
   ) {}
 
   private getRefreshTokenFromRequest(req: Request): string | undefined {
-    const rawToken: unknown = req.cookies?.[REFRESH_TOKEN_COOKIE];
+    return this.readCookie(req, REFRESH_TOKEN_COOKIE);
+  }
+
+  private getPendingTokenFromRequest(req: Request): string | undefined {
+    return this.readCookie(req, MFA_PENDING_COOKIE);
+  }
+
+  private readCookie(req: Request, name: string): string | undefined {
+    const rawToken: unknown = req.cookies?.[name];
     return typeof rawToken === 'string' ? rawToken : undefined;
   }
 
@@ -127,7 +135,11 @@ export class AuthController {
   @Post('logout')
   @HttpCode(200)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    return this.authService.logout(this.getRefreshTokenFromRequest(req), res);
+    return this.authService.logout(
+      this.getRefreshTokenFromRequest(req),
+      res,
+      this.getPendingTokenFromRequest(req),
+    );
   }
 
   @Get('me')

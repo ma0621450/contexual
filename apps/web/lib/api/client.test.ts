@@ -56,4 +56,44 @@ describe('apiFetch', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/auth/refresh');
   });
+
+  it('does not refresh or retry a failed MFA verification', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ message: 'Invalid authentication code' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      apiFetch('/auth/mfa/verify', {
+        method: 'POST',
+        body: JSON.stringify({ code: '123456' }),
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      status: 401,
+      error: 'Invalid authentication code',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/auth/mfa/verify');
+  });
+
+  it('does not refresh a rejected MFA step-up', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ message: 'MFA verification is required', code: 'mfa_assurance_required' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(apiFetch('/auth/mfa/step-up', { method: 'POST' })).resolves.toMatchObject({
+      ok: false,
+      status: 401,
+      code: 'mfa_assurance_required',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

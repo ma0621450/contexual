@@ -83,6 +83,43 @@ describe('OrganizationSwitcher', () => {
     expect(mocks.push).not.toHaveBeenCalled();
   });
 
+  it('sends the user to sign in again when the workspace requires MFA', async () => {
+    mocks.apiFetch.mockResolvedValue({
+      ok: false,
+      status: 401,
+      error: 'MFA verification is required',
+    });
+    render(
+      <OrganizationSwitcher
+        organizations={organizations}
+        activeOrganizationId="org-1"
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: /Beta/ }));
+
+    expect(mocks.push).toHaveBeenCalledWith('/login?from=%2Fdashboard');
+    expect(mocks.toastError).toHaveBeenCalled();
+  });
+
+  it('sends an MFA-required switch to the challenge instead of the dashboard', async () => {
+    mocks.apiFetch.mockResolvedValue({
+      ok: true,
+      data: { requiresMfa: true, totpConfirmed: false, redirectTo: '/login?mfa=required' },
+    });
+    render(
+      <OrganizationSwitcher
+        organizations={organizations}
+        activeOrganizationId="org-1"
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: /Beta/ }));
+
+    expect(mocks.push).toHaveBeenCalledWith('/login?mfa=required&setup=1');
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+
   it('navigates to the server-provided destination on success', async () => {
     mocks.apiFetch.mockResolvedValue({
       ok: true,

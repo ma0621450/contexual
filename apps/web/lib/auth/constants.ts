@@ -14,4 +14,6 @@ export type AccessTokenPayload = {
   emailVerified: boolean;
   hasMembership: boolean;
   sessionVersion: number;
+  /** Present only on the short-lived MFA step. It is not a customer session. */
+  purpose?: 'mfa_pending';
 };

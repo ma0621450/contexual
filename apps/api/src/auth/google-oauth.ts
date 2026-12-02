@@ -49,6 +49,10 @@ type OauthTicket = {
   returnPath: string | null;
   screen: GoogleAuthScreen;
   exp: number;
+  /** Absent on ordinary sign-in tickets. */
+  purpose?: 'login' | 'mfa_reauth' | 'password_setup';
+  reauthUserId?: string;
+  nonce?: string;
 };
 
 type JwtHeader = { alg?: string; kid?: string };
@@ -60,7 +64,15 @@ type JwtClaims = {
   email?: string;
   email_verified?: boolean | string;
   name?: string;
+  nonce?: string;
 };
+
+function sameString(left: string, right: string): boolean {
+  const leftBuffer = Buffer.from(left);
+  const rightBuffer = Buffer.from(right);
+  if (leftBuffer.length !== rightBuffer.length) return false;
+  return timingSafeEqual(leftBuffer, rightBuffer);
+}
 
 export type JsonWebKeyWithKid = {
   kid: string;
@@ -140,7 +152,17 @@ export function openOauthTicket(
       typeof parsed.exp !== 'number' ||
       parsed.exp <= now ||
       (parsed.screen !== 'login' && parsed.screen !== 'signup') ||
-      (parsed.returnPath !== null && typeof parsed.returnPath !== 'string')
+      (parsed.returnPath !== null && typeof parsed.returnPath !== 'string') ||
+      (parsed.purpose !== undefined &&
+        parsed.purpose !== 'login' &&
+        parsed.purpose !== 'mfa_reauth' &&
+        parsed.purpose !== 'password_setup') ||
+      ((parsed.purpose === 'mfa_reauth' ||
+        parsed.purpose === 'password_setup') &&
+        (typeof parsed.reauthUserId !== 'string' ||
+          parsed.reauthUserId.length === 0 ||
+          typeof parsed.nonce !== 'string' ||
+          parsed.nonce.length === 0))
     ) {
       return null;
     }
@@ -150,6 +172,9 @@ export function openOauthTicket(
       returnPath: parsed.returnPath,
       screen: parsed.screen,
       exp: parsed.exp,
+      purpose: parsed.purpose ?? 'login',
+      reauthUserId: parsed.reauthUserId,
+      nonce: parsed.nonce,
     };
   } catch {
     return null;
@@ -161,6 +186,8 @@ export function googleAuthorizeUrl(input: {
   redirectUri: string;
   state: string;
   codeChallenge: string;
+  prompt?: 'select_account' | 'login';
+  nonce?: string;
 }): string {
   const url = new URL(GOOGLE_AUTHORIZE_URL);
   url.searchParams.set('client_id', input.clientId);
@@ -170,7 +197,8 @@ export function googleAuthorizeUrl(input: {
   url.searchParams.set('state', input.state);
   url.searchParams.set('code_challenge', input.codeChallenge);
   url.searchParams.set('code_challenge_method', 'S256');
-  url.searchParams.set('prompt', 'select_account');
+  url.searchParams.set('prompt', input.prompt ?? 'select_account');
+  if (input.nonce) url.searchParams.set('nonce', input.nonce);
   return url.toString();
 }
 
@@ -216,6 +244,8 @@ export function verifyGoogleIdToken(input: {
   clientId: string;
   keys: JsonWebKeyWithKid[];
   now?: number;
+  /** Required for MFA reauthentication. Ordinary sign-in does not send one. */
+  nonce?: string;
 }): GoogleIdentity {
   const parts = input.idToken.split('.');
   if (parts.length !== 3 || parts.some((part) => part.length === 0)) {
@@ -256,7 +286,10 @@ export function verifyGoogleIdToken(input: {
     claims.sub.length === 0 ||
     claims.sub.length > 255 ||
     typeof claims.email !== 'string' ||
-    !claims.email.includes('@')
+    !claims.email.includes('@') ||
+    (input.nonce !== undefined &&
+      (typeof claims.nonce !== 'string' ||
+        !sameString(claims.nonce, input.nonce)))
   ) {
     throw new Error('Google ID token claims are invalid');
   }

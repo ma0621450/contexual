@@ -3,6 +3,11 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api/client';
+import {
+  requiresFreshMfaLogin,
+  sessionDestination,
+  type MfaLoginResponse,
+} from '@/lib/auth/mfa';
 import type { OrganizationMembership } from '@/lib/api/server';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -26,7 +31,7 @@ export function SuspendedAccess({
   async function switchTo(organizationId: string) {
     setPending(organizationId);
     setError('');
-    const result = await apiFetch<{ redirectTo?: string }>(
+    const result = await apiFetch<MfaLoginResponse>(
       '/onboarding/switch-organization',
       {
         method: 'POST',
@@ -34,8 +39,12 @@ export function SuspendedAccess({
       },
     );
     if (result.ok) {
-      router.replace(result.data.redirectTo ?? '/dashboard');
+      router.replace(sessionDestination(result.data));
       router.refresh();
+      return;
+    }
+    if (requiresFreshMfaLogin(result)) {
+      router.replace('/login?from=%2Fdashboard');
       return;
     }
     setError(result.error);

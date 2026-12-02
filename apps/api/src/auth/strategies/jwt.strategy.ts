@@ -5,9 +5,11 @@ import { Request } from 'express';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import {
   ACCESS_TOKEN_COOKIE,
+  MFA_PENDING_PURPOSE,
   type AccessTokenPayload,
   type AuthUser,
 } from '../auth.types';
+import { CustomerMfaPolicyService } from '../../customer-mfa/customer-mfa-policy.service';
 import { PrismaService } from '../../database/prisma.service';
 import { UsersService } from '../../users/users.service';
 
@@ -17,6 +19,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     configService: ConfigService,
     private readonly usersService: UsersService,
     private readonly prisma: PrismaService,
+    private readonly mfaPolicy: CustomerMfaPolicyService,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromExtractors([
@@ -37,8 +40,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException();
     }
 
+    if (payload.purpose === MFA_PENDING_PURPOSE) {
+      throw new UnauthorizedException();
+    }
+
     if (!payload.impersonation) {
-      return user;
+      await this.mfaPolicy.assertCurrentSession(user.id, payload.sessionId);
+      return { ...user, sessionId: payload.sessionId };
     }
 
     const grant = await this.prisma.impersonationGrant.findUnique({

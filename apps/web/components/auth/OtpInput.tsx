@@ -70,7 +70,7 @@ export function OtpInput({
           aria-label={`Digit ${index + 1}`}
           aria-invalid={invalid ? true : undefined}
           className={cn(
-            'h-[55px] w-[56px] rounded-[6px] border bg-transparent text-center text-[16px] text-white outline-none transition-colors',
+            'h-[48px] w-[40px] rounded-[6px] border bg-transparent text-center text-[16px] text-white outline-none transition-colors sm:h-[55px] sm:w-[52px]',
             invalid ? 'border-danger-soft' : 'border-line hover:border-line-strong focus:border-dim',
           )}
         />

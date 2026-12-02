@@ -4,6 +4,7 @@ import {
   encodeBase32,
   generateTotp,
   generateTotpSecret,
+  matchingTotpStep,
   verifyTotp,
 } from './totp.util';
 
@@ -26,6 +27,18 @@ describe('totp', () => {
   it('accepts the current code', () => {
     const secret = generateTotpSecret();
     expect(verifyTotp(secret, generateTotp(secret))).toBe(true);
+  });
+
+  it('returns the matching time-step so a caller can reject a replay', () => {
+    const secret = generateTotpSecret();
+    const now = 1_700_000_000_000;
+    const step = Math.floor(now / 1000 / 30);
+
+    expect(matchingTotpStep(secret, generateTotp(secret, now), now)).toBe(step);
+    expect(
+      matchingTotpStep(secret, generateTotp(secret, now - 30_000), now),
+    ).toBe(step - 1);
+    expect(matchingTotpStep(secret, '000000', now)).toBeNull();
   });
 
   it('tolerates one period of clock drift in either direction', () => {

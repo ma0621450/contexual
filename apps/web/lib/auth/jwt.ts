@@ -19,18 +19,33 @@ export async function signAccessToken(
     .sign(getJwtSecret());
 }
 
+export function readAccessSession(payload: {
+  purpose?: unknown;
+  sub?: unknown;
+  email?: unknown;
+  emailVerified?: unknown;
+  hasMembership?: unknown;
+  sessionVersion?: unknown;
+}): AccessTokenPayload | null {
+  if (payload.purpose === 'mfa_pending') return null;
+  if (typeof payload.sub !== 'string' || typeof payload.email !== 'string') {
+    return null;
+  }
+  return {
+    sub: payload.sub,
+    email: payload.email,
+    emailVerified: Boolean(payload.emailVerified),
+    hasMembership: Boolean(payload.hasMembership),
+    sessionVersion: Number(payload.sessionVersion),
+  };
+}
+
 export async function verifyAccessToken(
   token: string,
 ): Promise<AccessTokenPayload | null> {
   try {
     const { payload } = await jwtVerify(token, getJwtSecret());
-    return {
-      sub: payload.sub as string,
-      email: payload.email as string,
-      emailVerified: Boolean(payload.emailVerified),
-      hasMembership: Boolean(payload.hasMembership),
-      sessionVersion: Number(payload.sessionVersion),
-    };
+    return readAccessSession(payload);
   } catch {
     return null;
   }

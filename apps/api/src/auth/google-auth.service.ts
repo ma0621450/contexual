@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto';
 import type { Request, Response } from 'express';
 import { Prisma } from '@contexual/database';
 import { clientIp } from '../config/trust-proxy';
+import { PrismaService } from '../database/prisma.service';
 import { RATE_LIMITS } from '../rate-limit/rate-limit.policies';
 import {
   RateLimitExceededException,
@@ -11,7 +12,12 @@ import {
 import { SessionsService } from '../sessions/sessions.service';
 import { UsersService } from '../users/users.service';
 import { AuthCookieService } from './auth-cookie.service';
-import { hashPassword } from './auth.utils';
+import {
+  MFA_GOOGLE_PROOF_COOKIE,
+  PASSWORD_SETUP_PROOF_COOKIE,
+  type AuthUser,
+} from './auth.types';
+import { hashPassword, hashRefreshToken } from './auth.utils';
 import {
   GOOGLE_JWKS_URL,
   GOOGLE_OAUTH_COOKIE,
@@ -39,7 +45,11 @@ type GoogleErrorCode =
   | 'google_unavailable'
   | 'google_rate_limited';
 
-type GoogleConfig = { clientId: string; clientSecret: string; redirectUri: string };
+type GoogleConfig = {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+};
 
 @Injectable()
 export class GoogleAuthService {
@@ -51,6 +61,7 @@ export class GoogleAuthService {
     private readonly sessionsService: SessionsService,
     private readonly authCookieService: AuthCookieService,
     private readonly rateLimits: RateLimitService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async begin(
@@ -119,6 +130,12 @@ export class GoogleAuthService {
     const code = this.queryValue(req, 'code');
     const state = this.queryValue(req, 'state');
     if (!ticket || !code || state !== ticket.state) {
+      if (ticket && accountProof(ticket.purpose)) {
+        res.redirect(
+          this.appUrl(accountProofRedirect(ticket.purpose, 'rejected')),
+        );
+        return;
+      }
       this.redirectError(res, screen, 'google_failed');
       return;
     }
@@ -136,7 +153,12 @@ export class GoogleAuthService {
         idToken,
         clientId: config.clientId,
         keys: await this.signingKeys(),
+        nonce: accountProof(ticket.purpose) ? ticket.nonce : undefined,
       });
+      if (accountProof(ticket.purpose)) {
+        await this.finishAccountProof(res, ticket, identity);
+        return;
+      }
       const user = await this.signInIdentity(identity);
       if (user === 'unverified' || user === 'conflict' || !user) {
         this.redirectError(
@@ -150,16 +172,206 @@ export class GoogleAuthService {
         );
         return;
       }
-      await this.sessionsService.createSession(user, res);
-      const destination =
-        ticket.returnPath ?? this.authCookieService.getPostAuthRedirect(user);
-      res.redirect(this.appUrl(destination));
+      await this.startCustomerSession(user, res, ticket.returnPath ?? null);
     } catch (error) {
       this.logger.warn(
         `Google sign-in failed: ${error instanceof Error ? error.message : 'unknown error'}`,
       );
+      if (accountProof(ticket?.purpose)) {
+        res.redirect(
+          this.appUrl(accountProofRedirect(ticket?.purpose, 'rejected')),
+        );
+        return;
+      }
       this.redirectError(res, screen, 'google_failed');
     }
+  }
+
+  /**
+   * Starts a fresh Google prompt for an account that has no chosen password.
+   * The callback does not sign the person in and does not change MFA by itself.
+   */
+  async beginMfaReauth(user: AuthUser, res: Response): Promise<void> {
+    const account = await this.accountForProof(user);
+    if (
+      user.impersonation ||
+      !account ||
+      account.hasChosenPassword ||
+      !account.googleSub
+    ) {
+      res.redirect(
+        this.appUrl(
+          user.impersonation
+            ? '/dashboard/settings?mfaGoogle=forbidden'
+            : '/dashboard/settings?mfaGoogle=unavailable',
+        ),
+      );
+      return;
+    }
+    await this.startAccountProof(user, res, 'mfa_reauth');
+  }
+
+  /**
+   * Fresh Google check for choosing a password. It does not sign the person
+   * in and does not disable MFA. Ambiguous legacy accounts use this because
+   * a linked Google identity is not enough to mark them passwordless.
+   */
+  async beginPasswordSetup(user: AuthUser, res: Response): Promise<void> {
+    const account = await this.accountForProof(user);
+    if (user.impersonation || !account?.googleSub) {
+      res.redirect(
+        this.appUrl(
+          user.impersonation
+            ? '/dashboard/settings?passwordGoogle=forbidden'
+            : '/dashboard/settings?passwordGoogle=unavailable',
+        ),
+      );
+      return;
+    }
+    await this.startAccountProof(user, res, 'password_setup');
+  }
+
+  private async accountForProof(user: AuthUser) {
+    return this.prisma.user.findUnique({
+      where: { id: user.id },
+      select: { hasChosenPassword: true, googleSub: true },
+    });
+  }
+
+  private async startAccountProof(
+    user: AuthUser,
+    res: Response,
+    purpose: 'mfa_reauth' | 'password_setup',
+  ): Promise<void> {
+    const config = this.config();
+    const secret = process.env.JWT_SECRET?.trim();
+    if (!config || !secret) {
+      res.redirect(this.appUrl(accountProofRedirect(purpose, 'unavailable')));
+      return;
+    }
+    const nonce = randomBytes(32).toString('base64url');
+    const { verifier, challenge } = createPkcePair();
+    const state = createOauthState();
+    await this.prisma.mfaGoogleReauth.deleteMany({
+      where: {
+        userId: user.id,
+        OR: [{ expiresAt: { lt: new Date() } }, { consumedAt: { not: null } }],
+      },
+    });
+    await this.prisma.mfaGoogleReauth.create({
+      data: {
+        userId: user.id,
+        nonceHash: hashRefreshToken(nonce),
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      },
+    });
+    res.cookie(
+      GOOGLE_OAUTH_COOKIE,
+      sealOauthTicket(
+        {
+          state,
+          verifier,
+          returnPath: '/dashboard/settings',
+          screen: 'login',
+          purpose,
+          reauthUserId: user.id,
+          nonce,
+        },
+        secret,
+      ),
+      {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: OAUTH_COOKIE_PATH,
+        maxAge: 10 * 60 * 1000,
+      },
+    );
+    res.redirect(
+      googleAuthorizeUrl({
+        clientId: config.clientId,
+        redirectUri: config.redirectUri,
+        state,
+        codeChallenge: challenge,
+        prompt: 'login',
+        nonce,
+      }),
+    );
+  }
+
+  private async finishAccountProof(
+    res: Response,
+    ticket: {
+      purpose?: 'login' | 'mfa_reauth' | 'password_setup';
+      reauthUserId?: string;
+      nonce?: string;
+    },
+    identity: GoogleIdentity,
+  ): Promise<void> {
+    const userId = ticket.reauthUserId ?? '';
+    const nonce = ticket.nonce ?? '';
+    const consumed = await this.prisma.mfaGoogleReauth.updateMany({
+      where: {
+        userId,
+        nonceHash: hashRefreshToken(nonce),
+        consumedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      data: { consumedAt: new Date() },
+    });
+    const account = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { googleSub: true, hasChosenPassword: true },
+    });
+    const purpose =
+      ticket.purpose === 'password_setup' ? 'password_setup' : 'mfa_reauth';
+    if (
+      consumed.count !== 1 ||
+      !account ||
+      !account.googleSub ||
+      account.googleSub !== identity.sub ||
+      (purpose === 'mfa_reauth' && account.hasChosenPassword)
+    ) {
+      res.redirect(this.appUrl(accountProofRedirect(purpose, 'rejected')));
+      return;
+    }
+
+    const token = randomBytes(32).toString('base64url');
+    await this.prisma.mfaGoogleReauthProof.create({
+      data: {
+        userId,
+        tokenHash: hashRefreshToken(token),
+        purpose: purpose === 'password_setup' ? 'password_setup' : 'mfa',
+        expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+      },
+    });
+    const cookie =
+      purpose === 'password_setup'
+        ? PASSWORD_SETUP_PROOF_COOKIE
+        : MFA_GOOGLE_PROOF_COOKIE;
+    res.cookie(cookie, token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 5 * 60 * 1000,
+    });
+    res.redirect(this.appUrl(accountProofRedirect(purpose, 'confirmed')));
+  }
+
+  async startCustomerSession(
+    user: AuthUser,
+    res: Response,
+    returnPath: string | null,
+  ): Promise<void> {
+    const established = await this.sessionsService.establishSession(user, res);
+    if (established.kind === 'mfa_pending') {
+      res.redirect(this.appUrl('/login?mfa=required'));
+      return;
+    }
+    const destination =
+      returnPath ?? this.authCookieService.getPostAuthRedirect(user);
+    res.redirect(this.appUrl(destination));
   }
 
   private async signInIdentity(identity: GoogleIdentity) {
@@ -328,4 +540,18 @@ export class GoogleAuthService {
   private clearOauthCookie(res: Response): void {
     res.clearCookie(GOOGLE_OAUTH_COOKIE, { path: OAUTH_COOKIE_PATH });
   }
+}
+
+function accountProof(
+  purpose: string | undefined,
+): purpose is 'mfa_reauth' | 'password_setup' {
+  return purpose === 'mfa_reauth' || purpose === 'password_setup';
+}
+
+function accountProofRedirect(
+  purpose: string | undefined,
+  result: 'confirmed' | 'rejected' | 'unavailable',
+): string {
+  const key = purpose === 'password_setup' ? 'passwordGoogle' : 'mfaGoogle';
+  return `/dashboard/settings?${key}=${result}`;
 }

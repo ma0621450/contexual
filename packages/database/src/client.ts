@@ -11,9 +11,16 @@ export function createPrismaAdapter() {
   return new PrismaPg({ connectionString });
 }
 
-export function createPrismaClient() {
+export function createPrismaClient(options?: { maxConnections?: number }) {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error('DATABASE_URL is required');
+  }
   return new PrismaClient({
-    adapter: createPrismaAdapter(),
+    adapter: new PrismaPg({
+      connectionString,
+      max: options?.maxConnections,
+    }),
     log:
       process.env.NODE_ENV === 'development'
         ? ['query', 'error', 'warn']

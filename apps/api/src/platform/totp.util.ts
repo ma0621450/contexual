@@ -80,19 +80,24 @@ export function generateTotp(
   return generateCode(decodeBase32(secret), counter);
 }
 
-export function verifyTotp(
+/**
+ * Time-step whose code matches, including one step of clock drift.
+ * Null when the token is malformed or outside the window. Callers that store
+ * the returned step can reject a later replay of the same code.
+ */
+export function matchingTotpStep(
   secret: string,
   token: string,
   atMs: number = Date.now(),
-): boolean {
+): number | null {
   const normalized = token.replace(/\s/g, '');
-  if (!/^\d{6}$/.test(normalized)) return false;
+  if (!/^\d{6}$/.test(normalized)) return null;
 
   let key: Buffer;
   try {
     key = decodeBase32(secret);
   } catch {
-    return false;
+    return null;
   }
 
   const counter = Math.floor(atMs / 1000 / PERIOD_SECONDS);
@@ -104,11 +109,19 @@ export function verifyTotp(
       expected.length === candidate.length &&
       timingSafeEqual(expected, candidate)
     ) {
-      return true;
+      return counter + drift;
     }
   }
 
-  return false;
+  return null;
+}
+
+export function verifyTotp(
+  secret: string,
+  token: string,
+  atMs: number = Date.now(),
+): boolean {
+  return matchingTotpStep(secret, token, atMs) !== null;
 }
 
 export function buildOtpAuthUrl(

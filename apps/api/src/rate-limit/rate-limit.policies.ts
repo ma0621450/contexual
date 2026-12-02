@@ -41,4 +41,12 @@ export const RATE_LIMITS = {
 
   platformLoginIp: rule('platform-login:ip', 20, 15 * MINUTE),
   platformLoginAccount: rule('platform-login-fail:account', 5, 15 * MINUTE),
+
+  customerMfaVerifyIp: rule('customer-mfa:ip', 30, 15 * MINUTE),
+  customerMfaVerifyUser: rule('customer-mfa-fail:user', 5, 15 * MINUTE),
+  customerMfaRecoveryUser: rule(
+    'customer-mfa-recovery-fail:user',
+    5,
+    15 * MINUTE,
+  ),
 } as const satisfies Record<string, RateLimitRule>;

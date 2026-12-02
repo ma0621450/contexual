@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { loginSchema } from '@/lib/validations/auth';
 import { apiFetch } from '@/lib/api/client';
@@ -18,7 +18,9 @@ import {
   PasswordInput,
 } from '@/components/auth/AuthControls';
 import { googleAuthError } from '@/lib/auth/google';
+import { mfaLoginPath, settledAppPath, type MfaLoginResponse } from '@/lib/auth/mfa';
 import { SuccessScreen } from '@/components/auth/TransitionScreen';
+import { MfaChallenge } from '@/components/auth/MfaChallenge';
 import { getSafeInternalReturnPath } from '@/lib/auth/return-path';
 import { collectFieldErrors, firstName } from '@/lib/auth/form';
 
@@ -33,8 +35,14 @@ function LoginForm() {
   const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(false);
   const [welcomeName, setWelcomeName] = useState<string | null>(null);
+  const [clientReady, setClientReady] = useState(false);
+  useEffect(() => {
+    setClientReady(true);
+  }, []);
   const passwordChanged = searchParams.get('passwordChanged') === '1';
   const returnPath = getSafeInternalReturnPath(searchParams.get('from'));
+  const mfaRequired = searchParams.get('mfa') === 'required';
+  const setupParam = searchParams.get('setup');
   const signupParams = new URLSearchParams();
   if (returnPath) signupParams.set('from', returnPath);
   if (searchParams.get('email')) signupParams.set('email', email);
@@ -55,13 +63,13 @@ function LoginForm() {
     }
 
     setLoading(true);
-    const result = await apiFetch<{
-      redirectTo?: string;
-      user?: { name: string };
-    }>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(parsed.data),
-    });
+    const result = await apiFetch<MfaLoginResponse & { user?: { name: string } }>(
+      '/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify(parsed.data),
+      },
+    );
 
     if (!result.ok) {
       setLoading(false);
@@ -73,13 +81,20 @@ function LoginForm() {
       return;
     }
 
-    const destination = returnPath ?? result.data.redirectTo ?? '/dashboard';
+    if (result.data.requiresMfa) {
+      setLoading(false);
+      router.replace(mfaLoginPath(result.data.totpConfirmed, returnPath));
+      return;
+    }
+
+    const destination = settledAppPath(
+      returnPath ?? result.data.redirectTo ?? '/dashboard',
+    );
     if (destination.startsWith('/dashboard')) {
       setWelcomeName(firstName(result.data.user?.name));
       await new Promise((resolve) => setTimeout(resolve, WELCOME_SCREEN_MS));
     }
     router.push(destination);
-    router.refresh();
   }
 
   if (welcomeName !== null) {
@@ -88,6 +103,12 @@ function LoginForm() {
         Success <Emoji>🥳</Emoji> Welcome Back {welcomeName}....
       </SuccessScreen>
     );
+  }
+
+  if (mfaRequired) {
+    const setup =
+      setupParam === '1' ? 'enroll' : setupParam === '0' ? 'verify' : 'unknown';
+    return <MfaChallenge setup={setup} returnPath={returnPath} />;
   }
 
   return (
@@ -101,7 +122,12 @@ function LoginForm() {
         <div className="flex flex-col gap-[37px]">
           <GoogleSignInButton screen="login" returnPath={returnPath} />
           <AuthDivider />
-          <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-[39px]">
+          <form
+            method="post"
+            onSubmit={handleSubmit}
+            noValidate
+            className="flex flex-col gap-[39px]"
+          >
             <div className="flex flex-col gap-[22px]">
               {passwordChanged ? (
                 <AuthNotice>Password changed. Sign in again with your new password.</AuthNotice>
@@ -133,7 +159,9 @@ function LoginForm() {
                 Forgot Password?
               </AuthTextLink>
             </div>
-            <AuthButton disabled={loading}>{loading ? 'Signing In…' : 'Sign In'}</AuthButton>
+            <AuthButton disabled={!clientReady || loading}>
+              {loading ? 'Signing In…' : 'Sign In'}
+            </AuthButton>
           </form>
 
           <AuthFooter>

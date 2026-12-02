@@ -35,6 +35,19 @@ export function hashRefreshToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
+/** Strips separators so a displayed code and a typed code hash the same. */
+export function normalizeRecoveryCode(code: string): string {
+  return code.replace(/[\s-]/g, '').toUpperCase();
+}
+
+/**
+ * Recovery codes are 80 bits of entropy, so an unsalted SHA-256 is the lookup
+ * key. Bcrypt cannot be sought by value. The plaintext is never stored.
+ */
+export function hashRecoveryCode(code: string): string {
+  return createHash('sha256').update(normalizeRecoveryCode(code)).digest('hex');
+}
+
 export function generateOtp(): string {
   return String(randomInt(0, 10000)).padStart(4, '0');
 }

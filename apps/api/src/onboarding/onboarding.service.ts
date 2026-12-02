@@ -14,6 +14,12 @@ import {
   TeamSize,
 } from '@contexual/database';
 import type { Response } from 'express';
+import { CustomerMfaPolicyService } from '../customer-mfa/customer-mfa-policy.service';
+import {
+  assertAdminDepartureAllowed,
+  assertAdminTransferAllowed,
+} from '../customer-mfa/organization-mfa-invariant';
+import { lockUserRow } from '../database/lock-user';
 import { PrismaService } from '../database/prisma.service';
 import type { AuthUser } from '../auth/auth.types';
 import { getActiveMembership } from '../auth/auth.types';
@@ -67,6 +73,7 @@ export class OnboardingService {
     private readonly usersService: UsersService,
     private readonly sessionsService: SessionsService,
     private readonly mailService: MailService,
+    private readonly mfaPolicy: CustomerMfaPolicyService,
   ) {}
 
   private async isSlugTaken(slug: string): Promise<boolean> {
@@ -141,6 +148,13 @@ export class OnboardingService {
       );
     }
 
+    await this.mfaPolicy.assertOrganizationEntry(
+      user.id,
+      user.sessionId,
+      organizationId,
+      { impersonated: user.impersonation !== undefined },
+    );
+
     await this.prisma.user.update({
       where: { id: user.id },
       data: { activeOrganizationId: organizationId },
@@ -148,7 +162,7 @@ export class OnboardingService {
     const updatedUser = await this.usersService.findByIdWithMembershipsOrThrow(
       user.id,
     );
-    this.sessionsService.refreshAccess(updatedUser, res);
+    this.sessionsService.refreshAccess(updatedUser, res, user.sessionId);
 
     return { ok: true, redirectTo: '/dashboard' };
   }
@@ -174,22 +188,30 @@ export class OnboardingService {
       throw new NotFoundException('Eligible member not found');
     }
 
-    await this.prisma.$transaction([
-      this.prisma.membership.update({
+    const lockedUserIds = [user.id, targetUserId].sort();
+    await this.prisma.$transaction(async (tx) => {
+      for (const userId of lockedUserIds) await lockUserRow(tx, userId);
+      await assertAdminTransferAllowed(
+        tx,
+        organizationId,
+        user.id,
+        targetUserId,
+      );
+      await tx.membership.update({
         where: { id: target.id },
         data: { role: MembershipRole.ADMIN },
-      }),
-      this.prisma.membership.update({
+      });
+      await tx.membership.update({
         where: {
           userId_organizationId: { userId: user.id, organizationId },
         },
         data: { role: MembershipRole.MEMBER },
-      }),
-    ]);
+      });
+    });
     const updatedUser = await this.usersService.findByIdWithMembershipsOrThrow(
       user.id,
     );
-    this.sessionsService.refreshAccess(updatedUser, res);
+    this.sessionsService.refreshAccess(updatedUser, res, user.sessionId);
     return { ok: true };
   }
 
@@ -219,19 +241,26 @@ export class OnboardingService {
       }
     }
 
-    await this.prisma.membership.delete({ where: { id: membership.id } });
-    const nextMembership = await this.prisma.membership.findFirst({
-      where: { userId: user.id, suspended: false },
-      orderBy: { createdAt: 'asc' },
-    });
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { activeOrganizationId: nextMembership?.organizationId ?? null },
+    const nextMembership = await this.prisma.$transaction(async (tx) => {
+      await lockUserRow(tx, user.id);
+      if (membership.role === MembershipRole.ADMIN) {
+        await assertAdminDepartureAllowed(tx, organizationId, user.id);
+      }
+      await tx.membership.delete({ where: { id: membership.id } });
+      const next = await tx.membership.findFirst({
+        where: { userId: user.id, suspended: false },
+        orderBy: { createdAt: 'asc' },
+      });
+      await tx.user.update({
+        where: { id: user.id },
+        data: { activeOrganizationId: next?.organizationId ?? null },
+      });
+      return next;
     });
     const updatedUser = await this.usersService.findByIdWithMembershipsOrThrow(
       user.id,
     );
-    this.sessionsService.refreshAccess(updatedUser, res);
+    this.sessionsService.refreshAccess(updatedUser, res, user.sessionId);
 
     return {
       ok: true,
@@ -265,6 +294,7 @@ export class OnboardingService {
 
     try {
       await this.prisma.$transaction(async (tx) => {
+        await lockUserRow(tx, user.id);
         const organization = await tx.organization.create({
           data: {
             name: normalizedName,
@@ -298,9 +328,7 @@ export class OnboardingService {
     const updatedUser = await this.usersService.findByIdWithMembershipsOrThrow(
       user.id,
     );
-    await this.sessionsService.createSession(updatedUser, res);
-
-    return { redirectTo: '/dashboard' };
+    return this.finishWithSession(updatedUser, res, '/dashboard');
   }
 
   async joinOrganization(user: AuthUser, token: string, res: Response) {
@@ -353,6 +381,7 @@ export class OnboardingService {
     const maxMembers = getPlanLimits(invite.organization.planTier).maxMembers;
 
     await this.prisma.$transaction(async (tx) => {
+      await lockUserRow(tx, user.id);
       await tx.organization.update({
         where: { id: invite.organizationId },
         data: { updatedAt: new Date() },
@@ -402,10 +431,14 @@ export class OnboardingService {
     const updatedUser = await this.usersService.findByIdWithMembershipsOrThrow(
       user.id,
     );
-    await this.sessionsService.createSession(updatedUser, res);
+    const session = await this.finishWithSession(
+      updatedUser,
+      res,
+      '/dashboard',
+    );
 
     return {
-      redirectTo: '/dashboard',
+      ...session,
       organizationName: invite.organization.name,
     };
   }
@@ -542,6 +575,7 @@ export class OnboardingService {
           },
           select: { id: true },
         });
+        await lockUserRow(tx, created.id);
 
         await tx.membership.create({
           data: {
@@ -588,9 +622,9 @@ export class OnboardingService {
     }
 
     const user = await this.usersService.findByIdWithMembershipsOrThrow(userId);
-    await this.sessionsService.createSession(user, res);
 
     if (!emailProven) {
+      await this.sessionsService.createSession(user, res);
       const returnPath = `/onboarding?${new URLSearchParams({ invite: invite.token, accept: '1' }).toString()}`;
       return {
         joined: false,
@@ -599,10 +633,32 @@ export class OnboardingService {
       };
     }
 
+    const session = await this.finishWithSession(user, res, '/dashboard');
     return {
       joined: true,
-      redirectTo: '/dashboard',
+      ...session,
       organizationName: invite.organization.name,
     };
+  }
+
+  /**
+   * Issues a normal session only when the current policy allows it. Joining or
+   * creating a workspace that now requires MFA returns a pending credential
+   * instead of a dashboard session.
+   */
+  private async finishWithSession(
+    user: AuthUser,
+    res: Response,
+    redirectTo: string,
+  ) {
+    const established = await this.sessionsService.establishSession(user, res);
+    if (established.kind === 'mfa_pending') {
+      return {
+        requiresMfa: true as const,
+        totpConfirmed: established.totpConfirmed,
+        redirectTo: '/login?mfa=required',
+      };
+    }
+    return { redirectTo };
   }
 }

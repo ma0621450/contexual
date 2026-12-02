@@ -1,3 +1,5 @@
+import { isMfaApiPath } from '@/lib/auth/mfa';
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? '';
 let refreshPromise: Promise<boolean> | null = null;
 const AUTH_ROUTES_WITHOUT_REFRESH = new Set([
@@ -8,7 +10,12 @@ const AUTH_ROUTES_WITHOUT_REFRESH = new Set([
   '/auth/reset-password',
   '/auth/refresh',
   '/auth/logout',
+  '/auth/mfa/step-up',
 ]);
+
+function skipsSessionRefresh(path: string): boolean {
+  return AUTH_ROUTES_WITHOUT_REFRESH.has(path) || isMfaApiPath(path);
+}
 
 export type ApiResult<T> =
   | { ok: true; data: T }
@@ -67,7 +74,7 @@ async function fetchWithRefresh(
     });
 
   let response = await request();
-  if (response.status === 401 && !AUTH_ROUTES_WITHOUT_REFRESH.has(path)) {
+  if (response.status === 401 && !skipsSessionRefresh(path)) {
     if (await refreshSession()) {
       response = await request();
     }

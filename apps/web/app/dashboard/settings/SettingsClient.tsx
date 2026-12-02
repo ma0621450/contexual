@@ -6,9 +6,16 @@ import { useRouter } from 'next/navigation';
 import { CameraIcon } from 'lucide-react';
 import { apiFetch } from '@/lib/api/client';
 import {
+  mfaLoginPath,
+  recoveryCodesDocument,
+  type MfaLoginResponse,
+} from '@/lib/auth/mfa';
+import {
   changePasswordSchema,
   updateProfileSchema,
 } from '@/lib/validations/auth';
+import { OrganizationMfaEnforcement } from '@/components/dashboard/OrganizationMfaEnforcement';
+import type { OrganizationMfaAction } from '@/lib/auth/organization-mfa';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -19,6 +26,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 type SharingSettings = {
   policy: 'ENABLED' | 'ORGANIZATION_ONLY' | 'DISABLED';
@@ -44,6 +58,12 @@ type Props = {
   isAdmin?: boolean;
   sharing?: SharingSettings | null;
   retention?: RetentionSettings | null;
+  authenticatorConfirmed?: boolean;
+  mfaReauthentication?: 'password' | 'google' | 'unavailable';
+  googleReauthState?: string;
+  passwordSetupAvailable?: boolean;
+  passwordGoogleState?: string;
+  mfaAction?: OrganizationMfaAction | null;
 };
 
 const RETENTION_OPTIONS = [
@@ -98,6 +118,54 @@ const EXPIRY_OPTIONS: Array<{ value: SharingSettings['maxExpiry']; label: string
   { value: 'UNLIMITED', label: 'No limit' },
 ];
 
+function PreferenceSelect({
+  id,
+  label,
+  value,
+  disabled,
+  options,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  disabled?: boolean;
+  options: Array<{ value: string; label: string }>;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="grid gap-2">
+      <Label htmlFor={id}>{label}</Label>
+      <Select value={value} disabled={disabled} onValueChange={onChange}>
+        <SelectTrigger
+          id={id}
+          aria-label={label}
+          className="h-9 w-full rounded-lg border-white/10 bg-[#161616] text-[13px] text-white"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+function downloadRecoveryCodes(codes: string[]) {
+  const blob = new Blob([recoveryCodesDocument(codes)], { type: 'text/plain' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'promplex-recovery-codes.txt';
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
 function initials(name: string) {
   const letters = name
     .split(' ')
@@ -115,6 +183,12 @@ export function SettingsClient({
   isAdmin = false,
   sharing = null,
   retention = null,
+  authenticatorConfirmed,
+  mfaReauthentication = 'password',
+  googleReauthState,
+  passwordSetupAvailable = false,
+  passwordGoogleState,
+  mfaAction = null,
 }: Props) {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -160,6 +234,20 @@ export function SettingsClient({
   const [profileMessage, setProfileMessage] = useState('');
   const [profileError, setProfileError] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  const [mfaPassword, setMfaPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaMethod, setMfaMethod] = useState<'totp' | 'recovery'>('totp');
+  const [mfaError, setMfaError] = useState('');
+  const [mfaMessage, setMfaMessage] = useState('');
+  const [replacementCodes, setReplacementCodes] = useState<string[] | null>(null);
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminError, setAdminError] = useState('');
+  const [adminMessage, setAdminMessage] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [setupCode, setSetupCode] = useState('');
+  const [setupError, setSetupError] = useState('');
+  const [setupMessage, setSetupMessage] = useState('');
   const [photoMessage, setPhotoMessage] = useState('');
   const [photoError, setPhotoError] = useState('');
   const [pending, setPending] = useState<
@@ -169,8 +257,35 @@ export function SettingsClient({
     | 'remove-photo'
     | 'sharing'
     | 'retention'
+    | 'mfa-disable'
+    | 'mfa-enroll'
+    | 'mfa-replace'
+    | 'mfa-admin'
+    | 'password-setup'
     | null
   >(null);
+
+  const usesPassword = mfaReauthentication !== 'google';
+  const googleConfirmed = googleReauthState === 'confirmed';
+
+  useEffect(() => {
+    if (authenticatorConfirmed !== true) return;
+    let cancelled = false;
+    void Promise.resolve(
+      apiFetch<{ recoveryCodes?: string[] }>('/auth/mfa/account/recovery-reveal'),
+    )
+      .then((result) => {
+        if (cancelled || !result?.ok || !result.data.recoveryCodes?.length) return;
+        setReplacementCodes(result.data.recoveryCodes);
+        setMfaMessage(
+          'These recovery codes were saved for this sign-in. Save them now.',
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [authenticatorConfirmed]);
 
   useEffect(() => {
     if (!shouldPreview) return;
@@ -264,6 +379,38 @@ export function SettingsClient({
     setPending(null);
   }
 
+  async function choosePassword() {
+    if (setupPassword.length < 8) {
+      setSetupError('Use at least 8 characters.');
+      return;
+    }
+    if (authenticatorConfirmed && !setupCode) {
+      setSetupError('Enter a current authenticator or recovery code.');
+      return;
+    }
+    setPending('password-setup');
+    setSetupError('');
+    setSetupMessage('');
+    const result = await apiFetch('/auth/mfa/account/choose-password', {
+      method: 'POST',
+      body: JSON.stringify({
+        newPassword: setupPassword,
+        ...(authenticatorConfirmed
+          ? { code: setupCode, method: 'totp' as const }
+          : {}),
+      }),
+    }).catch(() => ({
+      ok: false as const,
+      error: 'Unable to choose a password',
+    }));
+    setPending(null);
+    if (!result.ok) {
+      setSetupError(result.error);
+      return;
+    }
+    router.replace('/login?passwordChanged=1');
+  }
+
   async function changePassword(event: React.FormEvent) {
     event.preventDefault();
     const parsed = changePasswordSchema.safeParse({
@@ -294,6 +441,111 @@ export function SettingsClient({
     }
     setPasswordError(result.error);
     setPending(null);
+  }
+
+  async function startAuthenticatorSetup() {
+    if (pending !== null) return;
+    setPending('mfa-enroll');
+    setMfaError('');
+    const result = await apiFetch<MfaLoginResponse>('/auth/mfa/step-up', {
+      method: 'POST',
+      body: JSON.stringify({ enroll: true }),
+    });
+    setPending(null);
+    if (!result.ok || !result.data.requiresMfa) {
+      setMfaError(
+        result.ok
+          ? 'Two-step verification could not be started.'
+          : result.error,
+      );
+      return;
+    }
+    router.push(mfaLoginPath(false, '/dashboard/settings'));
+  }
+
+  async function manageMfa(action: 'disable' | 'replace') {
+    if ((usesPassword && !mfaPassword) || !mfaCode) {
+      setMfaError(
+        usesPassword
+          ? 'Enter your password and a current code.'
+          : 'Enter a current code.',
+      );
+      return;
+    }
+    if (!usesPassword && !googleConfirmed) {
+      setMfaError('Confirm with Google before changing two-step verification.');
+      return;
+    }
+    setPending(action === 'disable' ? 'mfa-disable' : 'mfa-replace');
+    setMfaError('');
+    setMfaMessage('');
+    const result = await apiFetch<{
+      recoveryCodes?: string[];
+      requiresLogin?: boolean;
+    }>(
+      action === 'disable'
+        ? '/auth/mfa/account/disable'
+        : '/auth/mfa/account/recovery-codes',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(usesPassword ? { currentPassword: mfaPassword } : {}),
+          code: mfaCode,
+          method: mfaMethod,
+        }),
+      },
+    ).catch(() => ({
+      ok: false as const,
+      error: 'Unable to update two-step verification',
+    }));
+    setPending(null);
+    if (!result.ok) {
+      setMfaError(result.error);
+      return;
+    }
+    setMfaPassword('');
+    setMfaCode('');
+    if (action === 'disable') {
+      router.replace('/login');
+      return;
+    }
+    setReplacementCodes(result.data.recoveryCodes ?? []);
+    setMfaMessage('Save the new recovery codes before leaving this page.');
+  }
+
+  async function resetTeammateMfa(event: React.FormEvent) {
+    event.preventDefault();
+    if (!adminEmail.trim() || !adminPassword) {
+      setAdminError('Enter the teammate email and your password.');
+      return;
+    }
+    setPending('mfa-admin');
+    setAdminError('');
+    setAdminMessage('');
+    const result = await apiFetch<{ notified: boolean }>(
+      '/auth/mfa/account/admin-reset',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          email: adminEmail.trim(),
+          currentPassword: adminPassword,
+        }),
+      },
+    ).catch(() => ({
+      ok: false as const,
+      error: 'Unable to reset the authenticator',
+    }));
+    setPending(null);
+    if (!result.ok) {
+      setAdminError(result.error);
+      return;
+    }
+    setAdminPassword('');
+    setAdminMessage(
+      result.data.notified
+        ? 'Authenticator reset. They have been emailed and signed out.'
+        : 'Authenticator reset and their sessions were signed out. The email could not be sent.',
+    );
   }
 
   async function uploadPhoto(file: File) {
@@ -448,6 +700,65 @@ export function SettingsClient({
             Change Password
           </Button>
         </div>
+        {passwordSetupAvailable ? (
+          <div className="space-y-3 border-t border-white/10 px-4 py-4">
+            <p className="text-xs text-[#5c5c5c]">
+              If this account was created with Google and you never chose a
+              password, confirm with Google and choose one. This does not turn
+              off two-step verification. Accounts that already have a password
+              keep using it.
+            </p>
+            {passwordGoogleState === 'confirmed' ? (
+              <>
+                <Label htmlFor="setup-password">New password</Label>
+                <Input
+                  id="setup-password"
+                  type="password"
+                  autoComplete="new-password"
+                  value={setupPassword}
+                  onChange={(event) => setSetupPassword(event.target.value)}
+                />
+                {authenticatorConfirmed ? (
+                  <>
+                    <Label htmlFor="setup-code">Current authenticator code</Label>
+                    <Input
+                      id="setup-code"
+                      autoComplete="one-time-code"
+                      value={setupCode}
+                      onChange={(event) => setSetupCode(event.target.value)}
+                    />
+                  </>
+                ) : null}
+                <Button
+                  type="button"
+                  disabled={pending !== null}
+                  onClick={() => void choosePassword()}
+                  className="h-9 rounded-lg bg-[#2a2a2a] px-4 text-white hover:bg-[#333333]"
+                >
+                  {pending === 'password-setup' ? 'Saving…' : 'Choose password'}
+                </Button>
+              </>
+            ) : (
+              <a
+                href="/api/auth/mfa/account/google-password"
+                className="inline-flex h-9 items-center rounded-lg bg-[#2a2a2a] px-4 text-[13px] text-white hover:bg-[#333333]"
+              >
+                Confirm with Google to choose a password
+              </a>
+            )}
+            {passwordGoogleState && passwordGoogleState !== 'confirmed' ? (
+              <p className="text-sm text-destructive">
+                Google confirmation failed. Try again.
+              </p>
+            ) : null}
+            {setupError ? (
+              <p className="text-sm text-destructive">{setupError}</p>
+            ) : null}
+            {setupMessage ? (
+              <p className="text-sm text-[#d4d4d8]">{setupMessage}</p>
+            ) : null}
+          </div>
+        ) : null}
       </section>
 
       {profileError ? (
@@ -465,6 +776,215 @@ export function SettingsClient({
         {pending === 'profile' ? 'Saving…' : 'Save changes'}
       </Button>
     </form>
+
+      <section
+        id="two-step-verification"
+        className="mt-3 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02]"
+      >
+        <h2 className="bg-white/[0.03] px-4 py-3 text-[13px] font-medium text-white">
+          Two-step verification
+        </h2>
+        <div className="space-y-4 px-4 py-4">
+          <p className="text-xs text-[#5c5c5c]">
+            This is your personal authenticator. Workspace enforcement for the
+            active organization is managed separately below.
+          </p>
+          <p className="text-[13px] text-white">
+            Status:{' '}
+            {authenticatorConfirmed === true
+              ? 'Enabled'
+              : authenticatorConfirmed === false
+                ? 'Not enabled'
+                : 'Shown after your account is loaded'}
+          </p>
+          {authenticatorConfirmed === false ? (
+            <div className="space-y-2">
+              <p className="text-xs text-[#5c5c5c]">
+                Set up an authenticator before turning on workspace MFA.
+                Setup uses the same verification screen as sign-in and does
+                not change workspace enforcement. You come back to these
+                settings afterward.
+              </p>
+              <Button
+                type="button"
+                disabled={pending !== null}
+                onClick={() => void startAuthenticatorSetup()}
+                className="h-9 rounded-lg bg-[#2a2a2a] px-4 text-white hover:bg-[#333333]"
+              >
+                {pending === 'mfa-enroll' ? 'Starting…' : 'Set up authenticator'}
+              </Button>
+              {mfaError ? (
+                <p className="text-sm text-destructive">{mfaError}</p>
+              ) : null}
+            </div>
+          ) : null}
+          {authenticatorConfirmed === false ? null : (
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void manageMfa('replace');
+            }}
+          >
+            <p className="text-[13px] text-white">Change your authenticator</p>
+            <p className="text-xs text-[#5c5c5c]">
+              {usesPassword
+                ? 'Enter your password and a current authenticator code or an unused recovery code.'
+                : 'Confirm with Google, then enter a current authenticator code or an unused recovery code.'}{' '}
+              Disabling signs you out. Replacing recovery codes shows the new
+              set once.
+            </p>
+            {usesPassword ? (
+              <>
+                <Label htmlFor="mfa-password">Current password</Label>
+                <Input
+                  id="mfa-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={mfaPassword}
+                  onChange={(event) => setMfaPassword(event.target.value)}
+                />
+              </>
+            ) : googleConfirmed ? (
+              <p className="text-xs text-[#d4d4d8]">Google confirmation is ready.</p>
+            ) : (
+              <a
+                href="/api/auth/mfa/account/google"
+                className="inline-flex h-9 items-center rounded-lg bg-[#2a2a2a] px-4 text-[13px] text-white hover:bg-[#333333]"
+              >
+                Confirm with Google
+              </a>
+            )}
+            {googleReauthState && googleReauthState !== 'confirmed' ? (
+              <p className="text-sm text-destructive">
+                Google confirmation failed. Try again.
+              </p>
+            ) : null}
+            <PreferenceSelect
+              id="mfa-method"
+              label="Code type"
+              value={mfaMethod}
+              options={[
+                { value: 'totp', label: 'Authenticator code' },
+                { value: 'recovery', label: 'Recovery code' },
+              ]}
+              onChange={(value) => setMfaMethod(value as 'totp' | 'recovery')}
+            />
+            <Label htmlFor="mfa-code">
+              {mfaMethod === 'totp' ? 'Authenticator code' : 'Recovery code'}
+            </Label>
+            <Input
+              id="mfa-code"
+              autoComplete="one-time-code"
+              value={mfaCode}
+              onChange={(event) => setMfaCode(event.target.value)}
+            />
+            {mfaError ? (
+              <p className="text-sm text-destructive">{mfaError}</p>
+            ) : null}
+            {mfaMessage ? (
+              <p className="text-sm text-[#d4d4d8]">{mfaMessage}</p>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="submit"
+                disabled={pending !== null}
+                className="h-9 rounded-lg bg-[#2a2a2a] px-4 text-white hover:bg-[#333333]"
+              >
+                {pending === 'mfa-replace' ? 'Replacing…' : 'Replace recovery codes'}
+              </Button>
+              <Button
+                type="button"
+                disabled={pending !== null}
+                onClick={() => void manageMfa('disable')}
+                className="h-9 rounded-lg border border-white/10 bg-transparent px-4 text-white hover:bg-white/5"
+              >
+                {pending === 'mfa-disable' ? 'Turning off…' : 'Disable authenticator'}
+              </Button>
+            </div>
+          </form>
+          )}
+          {replacementCodes ? (
+            <div className="space-y-3 rounded-lg border border-white/10 px-3 py-3">
+              <p className="text-[13px] text-white">New recovery codes</p>
+              <p className="text-xs text-[#5c5c5c]">
+                Save these now. Promplex will not show them again.
+              </p>
+              <ul className="grid gap-1 font-mono text-[13px] text-white">
+                {replacementCodes.map((code) => (
+                  <li key={code}>{code}</li>
+                ))}
+              </ul>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  onClick={() => void navigator.clipboard.writeText(replacementCodes.join('\n'))}
+                  className="h-9 rounded-lg bg-[#2a2a2a] px-4 text-white hover:bg-[#333333]"
+                >
+                  Copy
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => downloadRecoveryCodes(replacementCodes)}
+                  className="h-9 rounded-lg bg-[#2a2a2a] px-4 text-white hover:bg-[#333333]"
+                >
+                  Download
+                </Button>
+              </div>
+              <Button
+                type="button"
+                onClick={() => setReplacementCodes(null)}
+                className="h-9 rounded-lg border border-white/10 bg-[#3a3a3a] px-5 text-white hover:bg-[#444444]"
+              >
+                I have saved these codes
+              </Button>
+            </div>
+          ) : null}
+          {isAdmin ? (
+            <form className="space-y-3 border-t border-white/10 pt-4" onSubmit={(event) => void resetTeammateMfa(event)}>
+              <p className="text-[13px] text-white">Reset a teammate&apos;s authenticator</p>
+              <p className="text-xs text-[#5c5c5c]">
+                This resets two-step verification for their entire account, not
+                only this workspace. It works only when you are an active admin
+                of every workspace they belong to. They are emailed, and their
+                sessions are signed out. This does not sign you in as them.
+              </p>
+              <Label htmlFor="admin-mfa-email">Teammate email</Label>
+              <Input
+                id="admin-mfa-email"
+                type="email"
+                value={adminEmail}
+                onChange={(event) => setAdminEmail(event.target.value)}
+              />
+              <Label htmlFor="admin-mfa-password">Your password</Label>
+              <Input
+                id="admin-mfa-password"
+                type="password"
+                autoComplete="current-password"
+                value={adminPassword}
+                onChange={(event) => setAdminPassword(event.target.value)}
+              />
+              {adminError ? (
+                <p className="text-sm text-destructive">{adminError}</p>
+              ) : null}
+              {adminMessage ? (
+                <p className="text-sm text-[#d4d4d8]">{adminMessage}</p>
+              ) : null}
+              <Button
+                type="submit"
+                disabled={pending !== null}
+                className="h-9 rounded-lg bg-[#2a2a2a] px-4 text-white hover:bg-[#333333]"
+              >
+                {pending === 'mfa-admin' ? 'Resetting…' : 'Reset teammate authenticator'}
+              </Button>
+            </form>
+          ) : null}
+          <OrganizationMfaEnforcement
+            isAdmin={isAdmin}
+            initialAction={mfaAction}
+          />
+        </div>
+      </section>
 
       {sharing ? (
         <section className="mt-3 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02]">
@@ -502,24 +1022,16 @@ export function SettingsClient({
                 </label>
               ))}
             </fieldset>
-            <label className="block text-[13px] text-white">
-              Maximum link lifetime
-              <select
-                aria-label="Maximum link lifetime"
-                disabled={!isAdmin || pending !== null || policy === 'DISABLED'}
-                value={maxExpiry}
-                onChange={(event) =>
-                  setMaxExpiry(event.target.value as SharingSettings['maxExpiry'])
-                }
-                className="mt-2 h-9 w-full rounded-lg border border-white/10 bg-[#161616] px-3 text-[13px] text-white"
-              >
-                {EXPIRY_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <PreferenceSelect
+              id="max-link-lifetime"
+              label="Maximum link lifetime"
+              value={maxExpiry}
+              disabled={!isAdmin || pending !== null || policy === 'DISABLED'}
+              options={EXPIRY_OPTIONS}
+              onChange={(value) =>
+                setMaxExpiry(value as SharingSettings['maxExpiry'])
+              }
+            />
             {sharingError ? (
               <p className="text-sm text-destructive">{sharingError}</p>
             ) : null}
@@ -554,40 +1066,22 @@ export function SettingsClient({
               Expired conversations and uploaded files are permanently deleted.
               Saved memories are kept. Archiving a conversation does not delete it.
             </p>
-            <label className="block text-[13px] text-white">
-              Conversation retention
-              <select
-                aria-label="Conversation retention"
-                disabled={!isAdmin || pending !== null}
-                value={retentionChoice(conversationDays)}
-                onChange={(event) =>
-                  setConversationDays(retentionDays(event.target.value))
-                }
-                className="mt-2 h-9 w-full rounded-lg border border-white/10 bg-[#161616] px-3 text-[13px] text-white"
-              >
-                {RETENTION_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-[13px] text-white">
-              Uploaded file retention
-              <select
-                aria-label="Uploaded file retention"
-                disabled={!isAdmin || pending !== null}
-                value={retentionChoice(fileDays)}
-                onChange={(event) => setFileDays(retentionDays(event.target.value))}
-                className="mt-2 h-9 w-full rounded-lg border border-white/10 bg-[#161616] px-3 text-[13px] text-white"
-              >
-                {RETENTION_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <PreferenceSelect
+              id="conversation-retention"
+              label="Conversation retention"
+              value={retentionChoice(conversationDays)}
+              disabled={!isAdmin || pending !== null}
+              options={RETENTION_OPTIONS}
+              onChange={(value) => setConversationDays(retentionDays(value))}
+            />
+            <PreferenceSelect
+              id="file-retention"
+              label="Uploaded file retention"
+              value={retentionChoice(fileDays)}
+              disabled={!isAdmin || pending !== null}
+              options={RETENTION_OPTIONS}
+              onChange={(value) => setFileDays(retentionDays(value))}
+            />
             {previewLoading ? (
               <p className="text-xs text-[#5c5c5c]">Checking what would be deleted…</p>
             ) : null}
@@ -619,12 +1113,6 @@ export function SettingsClient({
             ) : null}
             {previewError ? (
               <p className="text-sm text-destructive">{previewError}</p>
-            ) : null}
-            {retentionError ? (
-              <p className="text-sm text-destructive">{retentionError}</p>
-            ) : null}
-            {retentionMessage ? (
-              <p className="text-sm text-[#d4d4d8]">{retentionMessage}</p>
             ) : null}
             {isAdmin ? (
               <Button

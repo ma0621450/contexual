@@ -808,8 +808,7 @@ export function ChatClient({
           content: outgoingContent,
           model: model || undefined,
           attachmentIds: outgoingAttachments.map((file) => file.id),
-          webSearch:
-            webSearch || Boolean(activeConversation?.webSearchEnabled),
+          webSearch,
           mcpServerIds: selectedMcpServerIds,
           compareModel: compareModel || undefined,
           parentMessageId:

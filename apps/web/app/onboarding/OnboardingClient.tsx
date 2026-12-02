@@ -30,6 +30,11 @@ import {
 } from '@/lib/auth/return-path';
 import { collectFieldErrors } from '@/lib/auth/form';
 import {
+  requiresFreshMfaLogin,
+  sessionDestination,
+  type MfaLoginResponse,
+} from '@/lib/auth/mfa';
+import {
   CreateWorkspaceForm,
   type CreateWorkspaceInput,
 } from './CreateWorkspaceForm';
@@ -163,8 +168,8 @@ export default function OnboardingPage({ currentUser }: OnboardingPageProps) {
 
   async function finishWithTransition(
     messages: string[],
-    task: () => Promise<ApiResult<{ redirectTo?: string }>>,
-  ): Promise<ApiResult<{ redirectTo?: string }>> {
+    task: () => Promise<ApiResult<MfaLoginResponse>>,
+  ): Promise<ApiResult<MfaLoginResponse>> {
     setLoading(true);
     try {
       const result = await transition.run(messages, async () => {
@@ -172,13 +177,13 @@ export default function OnboardingPage({ currentUser }: OnboardingPageProps) {
         if (!response.ok) throw response;
         return response;
       });
-      router.push(result.data.redirectTo ?? '/dashboard');
+      router.push(sessionDestination(result.data));
       router.refresh();
       return result;
     } catch (error) {
       setLoading(false);
       if (error && typeof error === 'object' && 'ok' in error) {
-        return error as ApiResult<{ redirectTo?: string }>;
+        return error as ApiResult<MfaLoginResponse>;
       }
       return { ok: false, error: 'Something went wrong. Please try again.' };
     }
@@ -186,7 +191,7 @@ export default function OnboardingPage({ currentUser }: OnboardingPageProps) {
 
   function createWorkspace(input: CreateWorkspaceInput) {
     return finishWithTransition(CREATE_SEQUENCE, () =>
-      apiFetch<{ redirectTo?: string }>('/onboarding/create-organization', {
+      apiFetch<MfaLoginResponse>('/onboarding/create-organization', {
         method: 'POST',
         body: JSON.stringify(input),
       }),
@@ -205,7 +210,7 @@ export default function OnboardingPage({ currentUser }: OnboardingPageProps) {
     }
 
     const result = await finishWithTransition(JOIN_SEQUENCE, () =>
-      apiFetch<{ redirectTo?: string }>('/onboarding/join-organization', {
+      apiFetch<MfaLoginResponse>('/onboarding/join-organization', {
         method: 'POST',
         body: JSON.stringify(parsed.data),
       }),
@@ -229,7 +234,7 @@ export default function OnboardingPage({ currentUser }: OnboardingPageProps) {
     }
 
     setLoading(true);
-    const result = await apiFetch<{ joined: boolean; redirectTo: string }>(
+    const result = await apiFetch<MfaLoginResponse & { joined: boolean; redirectTo: string }>(
       '/onboarding/invite-signup',
       {
         method: 'POST',
@@ -253,9 +258,15 @@ export default function OnboardingPage({ currentUser }: OnboardingPageProps) {
       return;
     }
 
+    if (result.data.requiresMfa) {
+      router.push(sessionDestination(result.data));
+      router.refresh();
+      return;
+    }
+
     await finishWithTransition(JOIN_SEQUENCE, async () => ({
       ok: true,
-      data: { redirectTo: result.data.redirectTo },
+      data: result.data,
     }));
   }
 
@@ -317,7 +328,7 @@ export default function OnboardingPage({ currentUser }: OnboardingPageProps) {
 
     setLoading(true);
     setFormError('');
-    const result = await apiFetch<{ redirectTo?: string }>(
+    const result = await apiFetch<MfaLoginResponse>(
       '/onboarding/switch-organization',
       {
         method: 'POST',
@@ -327,10 +338,17 @@ export default function OnboardingPage({ currentUser }: OnboardingPageProps) {
     setLoading(false);
 
     if (!result.ok) {
-      setFormError(result.error);
+      setFormError(
+        requiresFreshMfaLogin(result)
+          ? 'Sign in again to verify your authenticator before opening this workspace.'
+          : result.error,
+      );
+      if (requiresFreshMfaLogin(result)) {
+        router.push('/login?from=%2Fdashboard');
+      }
       return;
     }
-    router.push(result.data.redirectTo ?? '/dashboard');
+    router.push(sessionDestination(result.data));
     router.refresh();
   }
 
