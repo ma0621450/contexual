@@ -387,4 +387,38 @@ describe('SettingsClient validation', () => {
     );
     expect(screen.getByLabelText('Current password')).toBeInTheDocument();
   });
+
+  it('hides domain management from members', () => {
+    render(
+      <SettingsClient name="Member" email="member@example.com" hasAvatar={false} />,
+    );
+    expect(screen.queryByRole('heading', { name: 'Domain management' })).not.toBeInTheDocument();
+  });
+
+  it('shows domain management to an admin', () => {
+    render(
+      <SettingsClient
+        name="Admin"
+        email="admin@company.com"
+        hasAvatar={false}
+        isAdmin
+        domains={[
+          {
+            id: 'dom-1',
+            domain: 'company.com',
+            status: 'PENDING',
+            joinEnabled: false,
+            challengeHost: '_promplex-verify.company.com',
+            challengeRecord: 'promplex-verify=abc',
+            challengeExpiresAt: '2026-12-10T00:00:00.000Z',
+            verifiedAt: null,
+            lastCheckedAt: null,
+            createdAt: '2026-12-03T00:00:00.000Z',
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Domain management' })).toBeInTheDocument();
+    expect(screen.getByText(/Verify this domain first/)).toBeInTheDocument();
+  });
 });

@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import {
   getCurrentUser,
+  getOrganizationDomains,
   getRetentionSettings,
   getSharingSettings,
 } from '@/lib/api/server';
@@ -28,12 +29,16 @@ export default async function SettingsPage({
     ? await getRetentionSettings()
     : null;
 
+  const isAdmin = user.role === 'ADMIN';
+  const domains =
+    isAdmin && user.activeOrganizationId ? await getOrganizationDomains() : [];
+
   return (
     <SettingsClient
       name={user.name}
       email={user.email}
       hasAvatar={Boolean(user.hasAvatar)}
-      isAdmin={user.role === 'ADMIN'}
+      isAdmin={isAdmin}
       sharing={sharing}
       retention={retention}
       authenticatorConfirmed={user.authenticatorConfirmed}
@@ -42,6 +47,8 @@ export default async function SettingsPage({
       passwordSetupAvailable={user.passwordSetupAvailable}
       passwordGoogleState={params.passwordGoogle}
       mfaAction={organizationMfaAction(params.mfaAction)}
+      domains={domains}
+      domainAccess
     />
   );
 }

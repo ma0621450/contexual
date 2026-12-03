@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { KeyboardIcon } from 'lucide-react';
+import { DomainJoinRequestsSection } from '@/components/organization/DomainJoinRequestsSection';
+import type { DomainJoinRequestView } from '@/components/organization/DomainJoinRequestsSection';
 import { apiFetch } from '@/lib/api/client';
 import type {
   OrganizationRole,
@@ -37,6 +39,7 @@ type TeamClientProps = {
   members: TeamMember[];
   invites: TeamInvite[];
   overview: TeamOverview | null;
+  requests?: DomainJoinRequestView[];
 };
 
 type ConfirmAction =
@@ -62,6 +65,7 @@ export function TeamClient({
   members,
   invites,
   overview,
+  requests = [],
 }: TeamClientProps) {
   const router = useRouter();
   const [email, setEmail] = useState('');
@@ -565,6 +569,8 @@ export function TeamClient({
           </ul>
         </section>
       ) : null}
+
+      {isAdmin ? <DomainJoinRequestsSection requests={requests} /> : null}
 
       <AlertDialog
         open={confirm !== null}

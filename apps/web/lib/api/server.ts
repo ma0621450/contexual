@@ -404,6 +404,46 @@ export async function getTeamInvites(): Promise<TeamInvite[]> {
   return (await serverFetch<TeamInvite[]>('/organizations/invites')) ?? [];
 }
 
+export type OrganizationDomainRecord = {
+  id: string;
+  domain: string;
+  status: 'PENDING' | 'VERIFIED';
+  joinEnabled: boolean;
+  challengeHost: string;
+  challengeRecord: string;
+  challengeExpiresAt: string;
+  verifiedAt: string | null;
+  lastCheckedAt: string | null;
+  createdAt: string;
+};
+
+export async function getOrganizationDomains(): Promise<OrganizationDomainRecord[]> {
+  const data = await serverFetch<{ domains: OrganizationDomainRecord[] }>(
+    '/organizations/domains',
+  );
+  return data?.domains ?? [];
+}
+
+export type DomainJoinRequestRecord = {
+  id: string;
+  userId: string;
+  name: string;
+  email: string;
+  matchedDomain: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+  createdAt: string;
+  resolvedAt: string | null;
+  resolutionCode: string | null;
+  rejectionNote: string | null;
+};
+
+export async function getDomainJoinRequests(): Promise<DomainJoinRequestRecord[]> {
+  const data = await serverFetch<{ requests: DomainJoinRequestRecord[] }>(
+    '/organizations/domain-join-requests',
+  );
+  return data?.requests ?? [];
+}
+
 export async function getTeamOverview(): Promise<TeamOverview | null> {
   return serverFetch<TeamOverview>('/organizations/overview');
 }

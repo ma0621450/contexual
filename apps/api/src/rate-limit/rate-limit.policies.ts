@@ -49,4 +49,11 @@ export const RATE_LIMITS = {
     5,
     15 * MINUTE,
   ),
+
+  domainAddOrg: rule('domain-add:org', 10, HOUR),
+  domainVerifyOrg: rule('domain-verify:org', 10, 15 * MINUTE),
+  domainVerifyIp: rule('domain-verify:ip', 30, 15 * MINUTE),
+  domainRecheckOrg: rule('domain-recheck:org', 10, 15 * MINUTE),
+  domainJoinRequestUser: rule('domain-join-request:user', 10, HOUR),
+  domainJoinReviewUser: rule('domain-join-review:user', 60, 15 * MINUTE),
 } as const satisfies Record<string, RateLimitRule>;

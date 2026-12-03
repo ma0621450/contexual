@@ -14,6 +14,7 @@ import { MailModule } from './mail/mail.module';
 import { MemoriesModule } from './memories/memories.module';
 import { MembersModule } from './members/members.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
+import { OrganizationDomainsModule } from './organization-domains/organization-domains.module';
 import { OrganizationDataModule } from './organization-data/organization-data.module';
 import { PlatformModule } from './platform/platform.module';
 import { ProvidersModule } from './providers/providers.module';
@@ -37,6 +38,7 @@ import { ImpersonationInterceptor } from './common/interceptors/impersonation.in
     HealthModule,
     AuthModule,
     OnboardingModule,
+    OrganizationDomainsModule,
     OrganizationDataModule,
     MembersModule,
     ProvidersModule,

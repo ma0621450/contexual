@@ -50,6 +50,18 @@ enum InviteStatus {
   REVOKED
 }
 
+enum OrganizationDomainStatus {
+  PENDING
+  VERIFIED
+}
+
+enum OrganizationJoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
 enum MemoryScope {
   USER
   ORGANIZATION
@@ -238,6 +250,9 @@ model User {
   impersonations                ImpersonationGrant[]            @relation("ImpersonationTarget")
   exportJobs                    OrganizationExportJob[]         @relation("ExportRequester")
   deletionRequests              OrganizationDeletionRequest[]   @relation("DeletionRequester")
+  createdOrganizationDomains    OrganizationDomain[]            @relation("DomainCreator")
+  joinRequests                  OrganizationJoinRequest[]       @relation("JoinRequester")
+  resolvedJoinRequests          OrganizationJoinRequest[]       @relation("JoinResolver")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -294,6 +309,8 @@ model Organization {
   providers              OrganizationProvider[]
   mcpServers             OrganizationMcpServer[]
   impersonationGrants    ImpersonationGrant[]
+  domains                OrganizationDomain[]
+  joinRequests           OrganizationJoinRequest[]
 
   storageBytesUsed BigInt @default(0)
   storedFileCount  Int    @default(0)
@@ -405,6 +422,61 @@ model Invite {
 
   @@index([organizationId])
   @@index([email])
+}
+
+/// A company email domain an organization has claimed. The normalized domain
+/// is globally unique. `version` increments on every successful state change
+/// so DNS results can be compared against the challenge that was looked up.
+model OrganizationDomain {
+  id                 String                   @id @default(cuid())
+  organizationId     String
+  domain             String                   @unique
+  status             OrganizationDomainStatus @default(PENDING)
+  challengeToken     String
+  challengeExpiresAt DateTime
+  version            Int                      @default(0)
+  joinEnabled        Boolean                  @default(false)
+  verifiedAt         DateTime?
+  lastCheckedAt      DateTime?
+  createdById        String
+
+  organization Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User                     @relation("DomainCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  joinRequests OrganizationJoinRequest[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId])
+}
+
+/// A request to join an organization because the user's verified email matches
+/// a verified domain. `pendingKey` is set only while PENDING so history rows
+/// do not collide and a second open request cannot.
+model OrganizationJoinRequest {
+  id              String                        @id @default(cuid())
+  organizationId  String
+  userId          String
+  domainId        String?
+  matchedDomain   String
+  emailAtRequest  String
+  status          OrganizationJoinRequestStatus @default(PENDING)
+  pendingKey      String?                       @unique
+  resolvedAt      DateTime?
+  resolvedById    String?
+  resolutionCode  String?
+  rejectionNote   String?
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User                @relation("JoinRequester", fields: [userId], references: [id], onDelete: Cascade)
+  domain       OrganizationDomain? @relation(fields: [domainId], references: [id], onDelete: SetNull)
+  resolvedBy   User?               @relation("JoinResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId, status])
+  @@index([userId, status])
 }
 
 model ChatFolder {

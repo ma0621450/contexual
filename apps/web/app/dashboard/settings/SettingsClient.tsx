@@ -15,6 +15,11 @@ import {
   updateProfileSchema,
 } from '@/lib/validations/auth';
 import { OrganizationMfaEnforcement } from '@/components/dashboard/OrganizationMfaEnforcement';
+import { DomainAccessCard } from '@/components/organization/DomainAccessCard';
+import {
+  DomainManagementSection,
+  type OrganizationDomainView,
+} from '@/components/organization/DomainManagementSection';
 import type { OrganizationMfaAction } from '@/lib/auth/organization-mfa';
 import { Button } from '@/components/ui/button';
 import {
@@ -64,6 +69,8 @@ type Props = {
   passwordSetupAvailable?: boolean;
   passwordGoogleState?: string;
   mfaAction?: OrganizationMfaAction | null;
+  domains?: OrganizationDomainView[];
+  domainAccess?: boolean;
 };
 
 const RETENTION_OPTIONS = [
@@ -189,6 +196,8 @@ export function SettingsClient({
   passwordSetupAvailable = false,
   passwordGoogleState,
   mfaAction = null,
+  domains = [],
+  domainAccess = false,
 }: Props) {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -680,6 +689,8 @@ export function SettingsClient({
         </div>
       </section>
 
+      {domainAccess ? <DomainAccessCard /> : null}
+
       <section className="mt-3 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02]">
         <h2 className="bg-white/[0.03] px-4 py-3 text-[13px] font-medium text-white">
           Account Security
@@ -985,6 +996,8 @@ export function SettingsClient({
           />
         </div>
       </section>
+
+      {isAdmin ? <DomainManagementSection domains={domains} /> : null}
 
       {sharing ? (
         <section className="mt-3 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02]">

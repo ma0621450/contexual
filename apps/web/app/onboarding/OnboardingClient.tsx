@@ -38,6 +38,7 @@ import {
   CreateWorkspaceForm,
   type CreateWorkspaceInput,
 } from './CreateWorkspaceForm';
+import { DomainAccessCard } from '@/components/organization/DomainAccessCard';
 
 type OnboardingStep = 'choice' | 'create' | 'join' | 'invite';
 
@@ -456,6 +457,11 @@ export default function OnboardingPage({ currentUser }: OnboardingPageProps) {
           subtitle="Create a new workspace or join your team"
         />
         <div className="flex flex-col items-center gap-[37px]">
+          {currentUser?.emailVerifiedAt ? (
+            <div className="w-full text-left">
+              <DomainAccessCard />
+            </div>
+          ) : null}
           <div className="flex w-full flex-col gap-[22px]">
             <ChoiceCard
               title="Create a workspace"

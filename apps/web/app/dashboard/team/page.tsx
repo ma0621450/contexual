@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import {
   getCurrentUser,
+  getDomainJoinRequests,
   getTeamInvites,
   getTeamMembers,
   getTeamOverview,
@@ -24,10 +25,11 @@ export default async function TeamPage() {
 
   const isAdmin = user.role === 'ADMIN';
 
-  const [members, overview, invites] = await Promise.all([
+  const [members, overview, invites, requests] = await Promise.all([
     getTeamMembers(),
     getTeamOverview(),
     isAdmin ? getTeamInvites() : Promise.resolve([]),
+    isAdmin ? getDomainJoinRequests() : Promise.resolve([]),
   ]);
 
   return (
@@ -37,6 +39,7 @@ export default async function TeamPage() {
       members={members}
       invites={invites}
       overview={overview}
+      requests={requests}
     />
   );
 }

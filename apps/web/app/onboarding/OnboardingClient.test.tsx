@@ -261,4 +261,31 @@ describe('workspace onboarding', () => {
     ).toBeInTheDocument();
     expect(callsTo('/onboarding/create-organization')).toHaveLength(0);
   });
+
+  it('offers a company domain request without skipping workspace creation', async () => {
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path === '/onboarding/domain-eligibility') {
+        return {
+          ok: true,
+          data: {
+            emailDomain: 'company.com',
+            matches: [
+              {
+                organizationId: 'org-company',
+                organizationName: 'Company',
+                pendingRequest: null,
+                lastResolvedStatus: null,
+              },
+            ],
+          },
+        };
+      }
+      return { ok: true, data: {} };
+    });
+    render(<OnboardingPage currentUser={user({ email: 'person@company.com' })} />);
+    expect(
+      await screen.findByRole('button', { name: 'Request access to Company' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Create a workspace/ })).toBeInTheDocument();
+  });
 });

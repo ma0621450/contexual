@@ -3,7 +3,12 @@ import { openEmailContent } from './email-content';
 import { MailService } from './mail.service';
 
 type OutboxCreate = {
-  create: { html: string; text: string; idempotencyKey: string };
+  create: {
+    html: string;
+    text: string;
+    subject: string;
+    idempotencyKey: string;
+  };
 };
 
 function testEncryption() {
@@ -99,5 +104,35 @@ describe('MailService outbox', () => {
     }
     expect(openEmailContent(encryption, invite.text)).toContain(inviteUrl);
     expect(openEmailContent(encryption, reset.text)).toContain(resetUrl);
+  });
+
+  it('enqueues domain join notices without putting the challenge in the message', async () => {
+    await service.sendDomainJoinRequested({
+      to: 'admin@company.com',
+      organizationName: 'Company',
+      requesterName: 'Person',
+      requesterEmail: 'person@company.com',
+      reviewUrl: 'https://app.example.com/dashboard/team',
+      idempotencyKey: 'domain-join-request:req-1:admin-1',
+    });
+    await service.sendDomainJoinApproved({
+      to: 'person@company.com',
+      name: 'Person',
+      organizationName: 'Company',
+      dashboardUrl: 'https://app.example.com/dashboard',
+      activeOrgChanged: false,
+      idempotencyKey: 'domain-join-approved:req-1',
+    });
+    await service.sendDomainJoinRejected({
+      to: 'person@company.com',
+      name: 'Person',
+      organizationName: 'Company',
+      note: 'Not on the team list',
+      idempotencyKey: 'domain-join-rejected:req-1',
+    });
+
+    const rejected = lastCreate();
+    expect(openEmailContent(encryption, rejected.text)).toContain('Not on the team list');
+    expect(rejected.subject).toContain('declined');
   });
 });

@@ -71,6 +71,14 @@ describe('ImpersonationInterceptor', () => {
     ['POST', '/api/billing/checkout'],
     ['DELETE', '/api/organizations/members/membership-1'],
     ['POST', '/api/onboarding/transfer-admin'],
+    ['POST', '/api/organizations/domains'],
+    ['POST', '/api/organizations/domains/dom-1/verify'],
+    ['PATCH', '/api/organizations/domains/dom-1'],
+    ['DELETE', '/api/organizations/domains/dom-1'],
+    ['POST', '/api/organizations/domain-join-requests/req-1/approve'],
+    ['POST', '/api/organizations/domain-join-requests/req-1/reject'],
+    ['POST', '/api/onboarding/domain-join-requests'],
+    ['POST', '/api/onboarding/domain-join-requests/req-1/cancel'],
   ])('blocks %s %s during impersonation', async (method, path) => {
     await expect(
       run(contextFor(method, path, impersonatedUser)),
@@ -82,6 +90,8 @@ describe('ImpersonationInterceptor', () => {
     ['GET', '/api/organizations/mcp-servers'],
     ['POST', '/api/chat/conversations'],
     ['GET', '/api/organizations/members'],
+    ['GET', '/api/organizations/domains'],
+    ['GET', '/api/onboarding/domain-eligibility'],
     ['POST', '/api/files/upload'],
   ])('allows %s %s during impersonation', async (method, path) => {
     await expect(run(contextFor(method, path, impersonatedUser))).resolves.toBe(

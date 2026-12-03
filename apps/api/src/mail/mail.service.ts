@@ -92,6 +92,63 @@ export class MailService {
     });
   }
 
+  async sendDomainJoinRequested(params: {
+    to: string;
+    organizationName: string;
+    requesterName: string;
+    requesterEmail: string;
+    reviewUrl: string;
+    idempotencyKey: string;
+  }): Promise<void> {
+    await this.send({
+      to: params.to,
+      idempotencyKey: params.idempotencyKey,
+      subject: `New workspace request for ${params.organizationName}`,
+      text: `${params.requesterName} (${params.requesterEmail}) requested access to ${params.organizationName}.\n\nReview the request: ${params.reviewUrl}\n`,
+      html: `<p>${this.escapeHtml(params.requesterName)} (${this.escapeHtml(params.requesterEmail)}) requested access to <strong>${this.escapeHtml(params.organizationName)}</strong>.</p><p><a href="${params.reviewUrl}">Review the request</a></p>`,
+    });
+  }
+
+  async sendDomainJoinApproved(params: {
+    to: string;
+    name: string;
+    organizationName: string;
+    dashboardUrl: string;
+    activeOrgChanged: boolean;
+    idempotencyKey: string;
+  }): Promise<void> {
+    const switchCopy = params.activeOrgChanged
+      ? `Open ${params.organizationName}: ${params.dashboardUrl}`
+      : `Your current workspace was left unchanged. You can switch to ${params.organizationName}: ${params.dashboardUrl}`;
+    await this.send({
+      to: params.to,
+      idempotencyKey: params.idempotencyKey,
+      subject: `You joined ${params.organizationName} on Promplex`,
+      text: `Hi ${params.name},\n\nAn admin approved your request to join ${params.organizationName}.\n\n${switchCopy}\n`,
+      html: `<p>Hi ${this.escapeHtml(params.name)},</p><p>An admin approved your request to join <strong>${this.escapeHtml(params.organizationName)}</strong>.</p><p>${this.escapeHtml(switchCopy)}</p>`,
+    });
+  }
+
+  async sendDomainJoinRejected(params: {
+    to: string;
+    name: string;
+    organizationName: string;
+    note: string | null;
+    idempotencyKey: string;
+  }): Promise<void> {
+    const noteText = params.note ? `\n\nNote: ${params.note}\n` : '\n';
+    const noteHtml = params.note
+      ? `<p>Note: ${this.escapeHtml(params.note)}</p>`
+      : '';
+    await this.send({
+      to: params.to,
+      idempotencyKey: params.idempotencyKey,
+      subject: `Your request to join ${params.organizationName} was declined`,
+      text: `Hi ${params.name},\n\nAn admin declined your request to join ${params.organizationName}.${noteText}`,
+      html: `<p>Hi ${this.escapeHtml(params.name)},</p><p>An admin declined your request to join <strong>${this.escapeHtml(params.organizationName)}</strong>.</p>${noteHtml}`,
+    });
+  }
+
   async sendMfaDisabledNotice(params: {
     to: string;
     name: string;

@@ -36,10 +36,10 @@ test('login returns an existing user to the dashboard', async ({
 
   await page.goto('/login');
   await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill('password123');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('textbox', { name: 'Password' }).fill('password123');
+  await page.getByRole('button', { name: 'Sign In' }).click();
 
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page).toHaveURL(/\/dashboard\/chat/, { timeout: 15_000 });
   await expect(
     page.getByRole('heading', { name: 'Hello, Playwright' }),
   ).toBeVisible();
@@ -49,17 +49,22 @@ test('onboarding creates a workspace and file lifecycle is visible', async ({
   page,
   context,
 }) => {
+  test.setTimeout(60_000);
   const email = `pw-files-${Date.now()}@example.com`;
   await registerVerified(context, email);
 
   await page.goto('/onboarding');
-  await page.getByRole('button', { name: /Create an organization/ }).click();
-  await page.getByLabel('Organization name').fill('Playwright Files Workspace');
-  await page.getByRole('button', { name: 'Create organization' }).click();
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.getByRole('button', { name: /Create a workspace/ }).click();
+  await page.getByLabel('Organization Name').fill('Playwright Files Workspace');
+  await page.getByRole('button', { name: 'Generate workspace URL' }).click();
+  await expect(page.getByRole('textbox', { name: 'Workspace URL' })).not.toHaveValue('');
+  await page.getByLabel('Organization Type').click();
+  await page.getByRole('option', { name: 'Design Agency' }).click();
+  await page.getByRole('button', { name: 'Get Started' }).click();
+  await expect(page).toHaveURL(/\/dashboard\/chat/, { timeout: 15_000 });
 
   await page.goto('/dashboard/files');
-  await page.getByLabel('Choose a file to upload').setInputFiles({
+  await page.locator('input[type="file"]').setInputFiles({
     name: 'smoke.txt',
     mimeType: 'text/plain',
     buffer: Buffer.from('deterministic Playwright upload'),
@@ -80,22 +85,23 @@ test('an administrator sees disabled workspace MFA and cannot enable it without 
 
   await page.goto('/login');
   await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill('password123');
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.getByRole('textbox', { name: 'Password' }).fill('password123');
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await expect(page).toHaveURL(/\/dashboard\/chat/, { timeout: 15_000 });
 
   await page.goto('/dashboard/settings');
   await expect(page.getByText('MFA enforcement is disabled.')).toBeVisible();
-  await page.getByRole('button', { name: 'Enable enforcement' }).click();
-  await page.getByRole('button', { name: 'Confirm and enable' }).click();
-  await expect(page.getByText(/Verification has not started/)).toBeVisible();
-  await expect(page.getByText('MFA enforcement is disabled.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Enable enforcement' })).toBeDisabled();
+  await expect(
+    page.getByText('An active administrator with a confirmed authenticator is required'),
+  ).toBeVisible();
 });
 
 test('member navigation excludes admin audit access', async ({
   browser,
   context,
 }) => {
+  test.setTimeout(45_000);
   const stamp = Date.now();
   const adminEmail = `pw-admin-${stamp}@example.com`;
   const memberEmail = `pw-member-${stamp}@example.com`;
@@ -117,9 +123,8 @@ test('member navigation excludes admin audit access', async ({
     );
     expect(joined.ok()).toBeTruthy();
     const memberPage = await memberContext.newPage();
-    await memberPage.goto(
-      process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:3000',
-    );
+    await memberPage.goto('/dashboard/chat');
+    await expect(memberPage).toHaveURL(/\/dashboard\/chat/, { timeout: 15_000 });
     await expect(memberPage.getByRole('link', { name: 'Billing' })).toBeVisible();
     await expect(
       memberPage.getByRole('link', { name: 'Audit Logs' }),

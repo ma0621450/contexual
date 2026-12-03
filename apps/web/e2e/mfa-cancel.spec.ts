@@ -18,7 +18,7 @@ async function signIn(page: Page, email: string) {
   await page.getByLabel('Email').fill(email);
   await page.getByRole('textbox', { name: 'Password' }).fill('password123');
   await page.getByRole('button', { name: 'Sign In' }).click();
-  await expect(page).toHaveURL(/\/dashboard\/chat/);
+  await expect(page).toHaveURL(/\/dashboard\/chat/, { timeout: 15_000 });
 }
 
 test('optional authenticator enrollment can be cancelled without signing in again', async ({

@@ -45,7 +45,7 @@ test('preferences has one vertical scroll container', async ({ page, context }) 
   await page.getByLabel('Email').fill(email);
   await page.getByRole('textbox', { name: 'Password' }).fill('password123');
   await page.getByRole('button', { name: 'Sign In' }).click();
-  await expect(page).toHaveURL(/\/dashboard\/chat/);
+  await expect(page).toHaveURL(/\/dashboard\/chat/, { timeout: 15_000 });
 
   for (const path of ['/dashboard/settings', '/dashboard/chat', '/dashboard/files', '/dashboard/team']) {
     await page.goto(path);

@@ -50,6 +50,18 @@ const DENY_RULES: DenyRule[] = [
     pattern:
       /^\/api\/onboarding\/(transfer-admin|leave-organization|create-organization)\/?$/,
   },
+  {
+    methods: ['POST', 'PATCH', 'DELETE'],
+    pattern: /^\/api\/organizations\/domains(\/|$)/,
+  },
+  {
+    methods: ['POST'],
+    pattern: /^\/api\/organizations\/domain-join-requests(\/|$)/,
+  },
+  {
+    methods: ['POST'],
+    pattern: /^\/api\/onboarding\/domain-join-requests(\/|$)/,
+  },
 ];
 
 @Injectable()
