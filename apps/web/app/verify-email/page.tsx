@@ -15,6 +15,7 @@ import {
   Emoji,
 } from '@/components/auth/AuthControls';
 import { OtpInput } from '@/components/auth/OtpInput';
+import { sessionDestination } from '@/lib/auth/mfa';
 import { getSafeInternalReturnPath } from '@/lib/auth/return-path';
 
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -71,7 +72,7 @@ function VerifyEmailForm() {
       return;
     }
 
-    router.push(returnPath ?? result.data.redirectTo ?? '/onboarding');
+    router.push(sessionDestination({ redirectTo: result.data.redirectTo }, '/onboarding', returnPath));
     router.refresh();
   }
 

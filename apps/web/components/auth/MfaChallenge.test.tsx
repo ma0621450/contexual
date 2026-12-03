@@ -113,7 +113,7 @@ describe('MfaChallenge', () => {
       '/auth/mfa/recovery/verify',
       expect.objectContaining({ body: JSON.stringify({ code: 'ABCD-EFGH' }) }),
     );
-    expect(mocks.push).toHaveBeenCalledWith('/dashboard/chat');
+    expect(mocks.push).toHaveBeenCalledWith('/onboarding');
   });
 
   it('enrolls, confirms, and shows recovery codes once', async () => {

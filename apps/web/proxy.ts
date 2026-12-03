@@ -4,32 +4,15 @@ import {
   ACCESS_TOKEN_COOKIE,
   REFRESH_TOKEN_COOKIE,
 } from '@/lib/auth/constants';
+import { gateRedirect } from '@/lib/auth/gate';
 import { verifyAccessToken } from '@/lib/auth/jwt';
 import { isMfaLoginStep } from '@/lib/auth/mfa';
-import {
-  getInviteReturnPath,
-  getSafeInternalReturnPath,
-} from '@/lib/auth/return-path';
 
 const INTERNAL_API_URL =
   process.env.INTERNAL_API_URL ?? 'http://localhost:3001';
-const PUBLIC_ROUTES = [
-  '/login',
-  '/signup',
-  '/forgot-password',
-  '/reset-password',
-];
-const AUTH_FLOW_ROUTES = ['/verify-email', '/onboarding'];
-const PROTECTED_ROUTES = ['/dashboard'];
 const API_TIMEOUT_MS = Number(process.env.API_PROXY_TIMEOUT_MS ?? 3000);
 
 type RefreshResult = 'refreshed' | 'rejected' | 'unavailable' | 'not-attempted';
-
-function matchesRoute(pathname: string, routes: string[]) {
-  return routes.some(
-    (route) => pathname === route || pathname.startsWith(`${route}/`),
-  );
-}
 
 function copySetCookieHeaders(source: Response, target: NextResponse) {
   const headers = source.headers as Headers & {
@@ -96,14 +79,7 @@ function redirectToLogin(request: NextRequest, clearCookies: boolean) {
 }
 
 export async function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
-  const inviteToken =
-    pathname === '/onboarding'
-      ? request.nextUrl.searchParams.get('invite')
-      : null;
-  const inviteReturnPath = inviteToken
-    ? getInviteReturnPath(inviteToken)
-    : null;
+  const { pathname, search } = request.nextUrl;
 
   if (
     pathname.startsWith('/api') ||
@@ -119,11 +95,7 @@ export async function proxy(request: NextRequest) {
   const mfaStep = isMfaLoginStep(pathname, request.nextUrl.searchParams.get('mfa'));
   let refreshResult: RefreshResult = 'not-attempted';
 
-  if (
-    !isAuthenticated &&
-    !mfaStep &&
-    request.cookies.has(REFRESH_TOKEN_COOKIE)
-  ) {
+  if (!isAuthenticated && !mfaStep && request.cookies.has(REFRESH_TOKEN_COOKIE)) {
     const refresh = await refreshAndRetry(request);
     refreshResult = refresh.result;
     if (refresh.response) {
@@ -131,68 +103,17 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  if (isAuthenticated && !mfaStep && matchesRoute(pathname, PUBLIC_ROUTES)) {
-    const redirectTo = !payload.emailVerified
-      ? '/verify-email'
-      : !payload.hasMembership
-        ? '/onboarding'
-        : '/dashboard';
-    return NextResponse.redirect(new URL(redirectTo, request.url));
+  const destination = gateRedirect({
+    pathname,
+    search,
+    searchParams: request.nextUrl.searchParams,
+    payload,
+  });
+  if (!destination) return NextResponse.next();
+  if (destination.startsWith('/login') && refreshResult === 'rejected') {
+    return redirectToLogin(request, true);
   }
-
-  if (!isAuthenticated && matchesRoute(pathname, PROTECTED_ROUTES)) {
-    return redirectToLogin(request, refreshResult === 'rejected');
-  }
-
-  if (
-    !isAuthenticated &&
-    matchesRoute(pathname, AUTH_FLOW_ROUTES) &&
-    !inviteReturnPath
-  ) {
-    return redirectToLogin(request, refreshResult === 'rejected');
-  }
-
-  if (isAuthenticated && payload) {
-    if (
-      !payload.emailVerified &&
-      pathname !== '/verify-email' &&
-      (matchesRoute(pathname, PROTECTED_ROUTES) ||
-        matchesRoute(pathname, AUTH_FLOW_ROUTES))
-    ) {
-      const verifyUrl = new URL('/verify-email', request.url);
-      if (inviteReturnPath) {
-        verifyUrl.searchParams.set('from', inviteReturnPath);
-      }
-      return NextResponse.redirect(verifyUrl);
-    }
-
-    if (
-      payload.emailVerified &&
-      !payload.hasMembership &&
-      matchesRoute(pathname, PROTECTED_ROUTES)
-    ) {
-      return NextResponse.redirect(new URL('/onboarding', request.url));
-    }
-
-    if (
-      payload.emailVerified &&
-      payload.hasMembership &&
-      pathname === '/onboarding' &&
-      !request.nextUrl.searchParams.has('invite') &&
-      request.nextUrl.searchParams.get('action') !== 'create'
-    ) {
-      return NextResponse.redirect(new URL('/dashboard', request.url));
-    }
-
-    if (payload.emailVerified && pathname === '/verify-email') {
-      const redirectTo =
-        getSafeInternalReturnPath(request.nextUrl.searchParams.get('from')) ??
-        (payload.hasMembership ? '/dashboard' : '/onboarding');
-      return NextResponse.redirect(new URL(redirectTo, request.url));
-    }
-  }
-
-  return NextResponse.next();
+  return NextResponse.redirect(new URL(destination, request.url));
 }
 
 export const config = {

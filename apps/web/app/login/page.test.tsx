@@ -64,6 +64,22 @@ describe('LoginPage', () => {
     expect(mocks.push).not.toHaveBeenCalled();
   });
 
+  it('sends a removed member to onboarding instead of a saved dashboard address', async () => {
+    mocks.params.set('from', '/dashboard');
+    mocks.apiFetch.mockResolvedValue({
+      ok: true,
+      data: { requiresMfa: false, redirectTo: '/onboarding', user: { name: 'Ada' } },
+    });
+    render(<LoginPage />);
+    await userEvent.type(screen.getByLabelText('Email'), 'ada@example.com');
+    await userEvent.type(screen.getByLabelText('Password'), 'password123');
+    await userEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+
+    await vi.waitFor(() => {
+      expect(mocks.push).toHaveBeenCalledWith('/onboarding');
+    });
+  });
+
   it('shows verification when Google returns to the MFA step', () => {
     mocks.params.set('mfa', 'required');
     mocks.apiFetch.mockReturnValue(new Promise(() => undefined));

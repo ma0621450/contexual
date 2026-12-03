@@ -226,4 +226,109 @@ describe('DomainJoinRequestsService', () => {
     expect(callback()).toMatchObject({ ok: false, httpStatus: 409 });
     expect(request.resolutionCode).toBe('already_member');
   });
+
+  it('keeps an approved member visible so onboarding can open that workspace', async () => {
+    const createdAt = new Date('2026-12-03T00:00:00.000Z');
+    const prisma = {
+      user: {
+        findUnique: async () => ({
+          email: 'person@company.com',
+          emailVerifiedAt: new Date(),
+        }),
+      },
+      organizationDomain: {
+        findMany: async () => [
+          {
+            organizationId: 'org-1',
+            organization: { id: 'org-1', name: 'Company' },
+          },
+        ],
+      },
+      organizationJoinRequest: {
+        findMany: async () => [
+          {
+            id: 'req-approved',
+            organizationId: 'org-1',
+            status: OrganizationJoinRequestStatus.APPROVED,
+            createdAt,
+            organization: { id: 'org-1', name: 'Company' },
+          },
+        ],
+      },
+      membership: {
+        findMany: async () => [{ organizationId: 'org-1', suspended: false }],
+      },
+    };
+    const service = new DomainJoinRequestsService(
+      prisma as never,
+      { record: async () => undefined } as never,
+      {} as never,
+      { consume: async () => undefined } as never,
+      { get: () => 'http://localhost:3000' } as never,
+    );
+
+    await expect(service.eligibility(user)).resolves.toEqual({
+      emailDomain: 'company.com',
+      matches: [
+        {
+          organizationId: 'org-1',
+          organizationName: 'Company',
+          pendingRequest: null,
+          lastResolvedStatus: OrganizationJoinRequestStatus.APPROVED,
+          joinAvailable: false,
+          membership: { suspended: false },
+        },
+      ],
+    });
+  });
+
+  it('keeps a rejected non-member visible without treating them as a member', async () => {
+    const prisma = {
+      user: {
+        findUnique: async () => ({
+          email: 'person@company.com',
+          emailVerifiedAt: new Date(),
+        }),
+      },
+      organizationDomain: {
+        findMany: async () => [
+          {
+            organizationId: 'org-1',
+            organization: { id: 'org-1', name: 'Company' },
+          },
+        ],
+      },
+      organizationJoinRequest: {
+        findMany: async () => [
+          {
+            id: 'req-rejected',
+            organizationId: 'org-1',
+            status: OrganizationJoinRequestStatus.REJECTED,
+            createdAt: new Date('2026-12-03T00:00:00.000Z'),
+            organization: { id: 'org-1', name: 'Company' },
+          },
+        ],
+      },
+      membership: { findMany: async () => [] },
+    };
+    const service = new DomainJoinRequestsService(
+      prisma as never,
+      { record: async () => undefined } as never,
+      {} as never,
+      { consume: async () => undefined } as never,
+      { get: () => 'http://localhost:3000' } as never,
+    );
+
+    await expect(service.eligibility(user)).resolves.toMatchObject({
+      matches: [
+        {
+          organizationId: 'org-1',
+          pendingRequest: null,
+          lastResolvedStatus: OrganizationJoinRequestStatus.REJECTED,
+          joinAvailable: true,
+          membership: null,
+        },
+      ],
+    });
+  });
 });

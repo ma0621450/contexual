@@ -54,6 +54,28 @@ export function settledAppPath(path: string): string {
   return path === '/dashboard' ? '/dashboard/chat' : path;
 }
 
+function sendsToOnboarding(path: string) {
+  return path === '/onboarding' || path.startsWith('/onboarding?');
+}
+
+/**
+ * A saved dashboard address must not override the server. After removal the
+ * login link is still `?from=/dashboard`, while the account no longer has a
+ * workspace.
+ */
+export function postAuthDestination(
+  redirectTo: string | undefined,
+  returnPath: string | null | undefined,
+  fallback = '/dashboard',
+): string {
+  const server = redirectTo ?? fallback;
+  const returnIsWorkspace = Boolean(returnPath?.startsWith('/dashboard'));
+  if (sendsToOnboarding(server) && (!returnPath || returnIsWorkspace)) {
+    return '/onboarding';
+  }
+  return settledAppPath(returnPath ?? server);
+}
+
 /** Where to go after a session response, without treating a pending step as signed in. */
 export function sessionDestination(
   data: MfaLoginResponse,
@@ -61,7 +83,7 @@ export function sessionDestination(
   returnPath?: string | null,
 ): string {
   if (data.requiresMfa) return mfaLoginPath(data.totpConfirmed, returnPath);
-  return returnPath ?? data.redirectTo ?? fallback;
+  return postAuthDestination(data.redirectTo, returnPath, fallback);
 }
 
 export function loginPathPreservingReturn(returnPath: string | null): string {

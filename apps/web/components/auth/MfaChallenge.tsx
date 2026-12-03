@@ -8,6 +8,7 @@ import {
   formatTotpSecret,
   loginPathPreservingReturn,
   recoveryCodesDocument,
+  sessionDestination,
   settledAppPath,
   type MfaConfirmation,
   type MfaEnrollment,
@@ -115,9 +116,7 @@ export function MfaChallenge({
     }
     if (screen === 'enroll' && result.data.recoveryCodes?.length) {
       setCodes(result.data.recoveryCodes);
-      setDestination(
-        settledAppPath(returnPath ?? result.data.redirectTo ?? '/dashboard'),
-      );
+      setDestination(sessionDestination(result.data, '/dashboard', returnPath));
       setScreen('codes');
       return;
     }
@@ -147,7 +146,7 @@ export function MfaChallenge({
   }
 
   function finish(data: MfaLoginResponse) {
-    router.push(settledAppPath(returnPath ?? data.redirectTo ?? '/dashboard'));
+    router.push(sessionDestination(data, '/dashboard', returnPath));
   }
 
   async function cancelEnrollment() {

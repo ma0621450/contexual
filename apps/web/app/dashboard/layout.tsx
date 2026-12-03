@@ -3,38 +3,43 @@ import { DashboardShell } from '@/components/dashboard/DashboardShell';
 import { ImpersonationBanner } from '@/components/dashboard/ImpersonationBanner';
 import { SuspendedAccess } from '@/components/dashboard/SuspendedAccess';
 import { getCurrentUser, getOrganizations } from '@/lib/api/server';
+import { workspaceEntry } from '@/lib/auth/workspace-entry';
 
 export default async function DashboardLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   const user = await getCurrentUser();
 
-  if (!user) {
-    redirect('/login');
-  }
+  const entry = workspaceEntry(user);
+  if (entry === 'recover') redirect('/auth/session');
+  if (!user) redirect('/auth/session');
 
   if (!user.emailVerifiedAt) {
     redirect('/verify-email');
   }
 
-  if (!user.activeOrganizationId || user.memberships.length === 0) {
-    redirect('/onboarding');
-  }
+  if (entry === 'onboarding') redirect('/onboarding?reason=membership');
+  if (entry === 'choose') redirect('/auth/session?select=1');
 
   const organizations = await getOrganizations();
-  const activeMembership = user.memberships.find(
-    (membership) =>
-      membership.organizationId === user.activeOrganizationId &&
-      !membership.suspended,
-  );
 
-  if (!activeMembership || !user.role) {
+  if (entry === 'suspended' && user.activeOrganizationId) {
     return (
       <SuspendedAccess
         organizations={organizations}
         activeOrganizationId={user.activeOrganizationId}
       />
     );
+  }
+
+  const activeMembership = user.memberships.find(
+    (membership) =>
+      membership.organizationId === user.activeOrganizationId &&
+      !membership.suspended,
+  );
+
+  if (!activeMembership || !user.role || !user.activeOrganizationId) {
+    redirect('/onboarding?reason=membership');
   }
 
   return (

@@ -18,7 +18,7 @@ import {
   PasswordInput,
 } from '@/components/auth/AuthControls';
 import { googleAuthError } from '@/lib/auth/google';
-import { mfaLoginPath, settledAppPath, type MfaLoginResponse } from '@/lib/auth/mfa';
+import { mfaLoginPath, sessionDestination, type MfaLoginResponse } from '@/lib/auth/mfa';
 import { SuccessScreen } from '@/components/auth/TransitionScreen';
 import { MfaChallenge } from '@/components/auth/MfaChallenge';
 import { getSafeInternalReturnPath } from '@/lib/auth/return-path';
@@ -87,9 +87,7 @@ function LoginForm() {
       return;
     }
 
-    const destination = settledAppPath(
-      returnPath ?? result.data.redirectTo ?? '/dashboard',
-    );
+    const destination = sessionDestination(result.data, '/dashboard', returnPath);
     if (destination.startsWith('/dashboard')) {
       setWelcomeName(firstName(result.data.user?.name));
       await new Promise((resolve) => setTimeout(resolve, WELCOME_SCREEN_MS));

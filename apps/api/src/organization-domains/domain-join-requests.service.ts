@@ -106,23 +106,21 @@ export class DomainJoinRequestsService {
       }),
       this.prisma.membership.findMany({
         where: { userId: user.id },
-        select: { organizationId: true },
+        select: { organizationId: true, suspended: true },
       }),
     ]);
-    const memberOrgIds = new Set(memberships.map((row) => row.organizationId));
+    const memberByOrg = new Map(
+      memberships.map((row) => [row.organizationId, row]),
+    );
+    const accepting = new Set(domains.map((domain) => domain.organizationId));
     const orgIds = new Set<string>();
     for (const domain of domains) {
-      if (!memberOrgIds.has(domain.organizationId)) {
+      if (!memberByOrg.has(domain.organizationId)) {
         orgIds.add(domain.organizationId);
       }
     }
     for (const request of requests) {
-      if (
-        request.status === OrganizationJoinRequestStatus.PENDING &&
-        !memberOrgIds.has(request.organizationId)
-      ) {
-        orgIds.add(request.organizationId);
-      }
+      orgIds.add(request.organizationId);
     }
 
     return {
@@ -138,6 +136,7 @@ export class DomainJoinRequestsService {
             request.organizationId === organizationId &&
             request.status !== OrganizationJoinRequestStatus.PENDING,
         );
+        const member = memberByOrg.get(organizationId);
         const organizationName =
           pending?.organization.name ??
           domains.find((domain) => domain.organizationId === organizationId)
@@ -151,6 +150,8 @@ export class DomainJoinRequestsService {
             ? { id: pending.id, createdAt: pending.createdAt.toISOString() }
             : null,
           lastResolvedStatus: pending ? null : (lastTerminal?.status ?? null),
+          joinAvailable: accepting.has(organizationId) && !member,
+          membership: member ? { suspended: member.suspended } : null,
         };
       }),
     };

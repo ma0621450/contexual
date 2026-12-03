@@ -19,10 +19,17 @@ describe('customer MFA navigation', () => {
     expect(settledAppPath('/onboarding')).toBe('/onboarding');
   });
 
-  it('keeps a normal login on the server redirect', () => {
+  it('does not send a removed member back to a saved dashboard address', () => {
     expect(
       sessionDestination({ requiresMfa: false, redirectTo: '/onboarding' }, '/dashboard', '/dashboard/chat'),
-    ).toBe('/dashboard/chat');
+    ).toBe('/onboarding');
+    expect(
+      sessionDestination(
+        { requiresMfa: false, redirectTo: '/dashboard' },
+        '/dashboard',
+        '/dashboard/settings',
+      ),
+    ).toBe('/dashboard/settings');
   });
 
   it('sends a required step to the verification screen instead of the dashboard', () => {

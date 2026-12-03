@@ -95,6 +95,14 @@ describe('membership changes lock the user before the membership row', () => {
     await members.removeMember('org-1', 'admin-1', 'user-2');
     expect(order[0]).toBe('lock-user');
     expect(order.indexOf('membership-delete')).toBeGreaterThan(0);
+    expect(tx.user.updateMany).toHaveBeenCalledWith({
+      where: { id: 'user-2', activeOrganizationId: 'org-1' },
+      data: { activeOrganizationId: null },
+    });
+    expect(tx.user.update).toHaveBeenCalledWith({
+      where: { id: 'user-2' },
+      data: { sessionVersion: { increment: 1 } },
+    });
 
     order.length = 0;
     await members.suspendMember('org-1', 'admin-1', 'user-2', true);

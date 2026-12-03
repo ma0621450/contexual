@@ -38,7 +38,10 @@ import {
   CreateWorkspaceForm,
   type CreateWorkspaceInput,
 } from './CreateWorkspaceForm';
-import { DomainAccessCard } from '@/components/organization/DomainAccessCard';
+import {
+  DomainAccessCard,
+  type DomainAccessPhase,
+} from '@/components/organization/DomainAccessCard';
 
 type OnboardingStep = 'choice' | 'create' | 'join' | 'invite';
 
@@ -115,6 +118,7 @@ export default function OnboardingPage({ currentUser }: OnboardingPageProps) {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [domainPhase, setDomainPhase] = useState<DomainAccessPhase>('hidden');
   const autoAcceptAttempted = useRef(false);
   const transition = useTransitionSequence();
 
@@ -444,36 +448,51 @@ export default function OnboardingPage({ currentUser }: OnboardingPageProps) {
     );
   }
 
+  const domainTakesOver =
+    domainPhase === 'pending' ||
+    domainPhase === 'approved' ||
+    domainPhase === 'rejected' ||
+    domainPhase === 'suspended';
+
   return (
     <StepLayout backdrop="spotlight">
       <div className="flex flex-col gap-[68px]">
-        <AuthHeading
-          align="center"
-          title={
-            <>
-              Let&apos;s get you started
-            </>
-          }
-          subtitle="Create a new workspace or join your team"
-        />
+        {domainTakesOver ? null : (
+          <AuthHeading
+            align="center"
+            title={
+              <>
+                Let&apos;s get you started
+              </>
+            }
+            subtitle="Create a new workspace or join your team"
+          />
+        )}
         <div className="flex flex-col items-center gap-[37px]">
           {currentUser?.emailVerifiedAt ? (
             <div className="w-full text-left">
-              <DomainAccessCard />
+              <DomainAccessCard
+                context="onboarding"
+                onPhase={setDomainPhase}
+                onCreate={() => goTo('create')}
+                onJoin={() => goTo('join')}
+              />
             </div>
           ) : null}
-          <div className="flex w-full flex-col gap-[22px]">
-            <ChoiceCard
-              title="Create a workspace"
-              description="Start fresh and invite your team later."
-              onClick={() => goTo('create')}
-            />
-            <ChoiceCard
-              title="Join a workspace"
-              description="Use the invite code from your admin."
-              onClick={() => goTo('join')}
-            />
-          </div>
+          {domainTakesOver ? null : (
+            <div className="flex w-full flex-col gap-[22px]">
+              <ChoiceCard
+                title="Create a workspace"
+                description="Start fresh and invite your team later."
+                onClick={() => goTo('create')}
+              />
+              <ChoiceCard
+                title="Join a workspace"
+                description="Use the invite code from your admin."
+                onClick={() => goTo('join')}
+              />
+            </div>
+          )}
           {currentUser ? (
             <AuthFooter align="center">
               Signed in as <span className="break-all text-soft sm:break-normal sm:whitespace-nowrap">{currentUser.email}</span>

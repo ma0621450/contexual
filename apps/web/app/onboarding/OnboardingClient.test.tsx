@@ -287,5 +287,103 @@ describe('workspace onboarding', () => {
       await screen.findByRole('button', { name: 'Request access to Company' }),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Create a workspace/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Join a workspace/ })).toBeInTheDocument();
+  });
+
+  it('shows the pending status after submission and again after a refresh', async () => {
+    let submitted = false;
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path === '/onboarding/domain-eligibility') {
+        return {
+          ok: true,
+          data: {
+            emailDomain: 'company.com',
+            matches: [
+              {
+                organizationId: 'org-company',
+                organizationName: 'Company',
+                pendingRequest: submitted
+                  ? { id: 'req-1', createdAt: '2026-12-03T00:00:00.000Z' }
+                  : null,
+                lastResolvedStatus: null,
+                joinAvailable: !submitted,
+                membership: null,
+              },
+            ],
+          },
+        };
+      }
+      if (path === '/onboarding/domain-join-requests') {
+        submitted = true;
+        return { ok: true, data: { id: 'req-1', organizationName: 'Company' } };
+      }
+      return { ok: true, data: {} };
+    });
+    const view = render(<OnboardingPage currentUser={user({ email: 'person@company.com' })} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Request access to Company' }));
+    expect(await screen.findByRole('heading', { name: 'Waiting for approval' })).toBeInTheDocument();
+    expect(screen.getByText(/Pending approval for Company/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Join a workspace/ })).not.toBeInTheDocument();
+    view.unmount();
+    render(<OnboardingPage currentUser={user({ email: 'person@company.com' })} />);
+    expect(await screen.findByRole('heading', { name: 'Waiting for approval' })).toBeInTheDocument();
+  });
+
+  it('enters the approved workspace from onboarding', async () => {
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path === '/onboarding/switch-organization') {
+        return { ok: true, data: { redirectTo: '/dashboard' } };
+      }
+      return {
+        ok: true,
+        data: {
+          emailDomain: 'company.com',
+          matches: [
+            {
+              organizationId: 'org-company',
+              organizationName: 'Company',
+              pendingRequest: null,
+              lastResolvedStatus: 'APPROVED',
+              joinAvailable: false,
+              membership: { suspended: false },
+            },
+          ],
+        },
+      };
+    });
+    render(<OnboardingPage currentUser={user({ email: 'person@company.com' })} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Go to My Workspace' }));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/dashboard/chat'));
+    expect(screen.queryByText(/not a member/i)).not.toBeInTheDocument();
+  });
+
+  it('shows a rejection without offering workspace entry', async () => {
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path === '/onboarding/domain-eligibility') {
+        return {
+          ok: true,
+          data: {
+            emailDomain: 'company.com',
+            matches: [
+              {
+                organizationId: 'org-company',
+                organizationName: 'Company',
+                pendingRequest: null,
+                lastResolvedStatus: 'REJECTED',
+                joinAvailable: true,
+                membership: null,
+              },
+            ],
+          },
+        };
+      }
+      return { ok: true, data: {} };
+    });
+    render(<OnboardingPage currentUser={user({ email: 'person@company.com' })} />);
+    expect(await screen.findByRole('heading', { name: 'Request declined' })).toBeInTheDocument();
+    expect(screen.getByText(/not a member/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Go to My Workspace' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Request access to Company' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create a workspace' })).toBeInTheDocument();
   });
 });
