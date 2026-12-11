@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { getCurrentUser, getFiles } from '@/lib/api/server';
+import { getClient, getCurrentUser, getFiles } from '@/lib/api/server';
 import { FilesClient } from './FilesClient';
 
 export default async function FilesPage() {
@@ -11,13 +11,18 @@ export default async function FilesPage() {
     redirect('/onboarding');
   }
 
-  const files = await getFiles();
+  const [files, activeClient] = await Promise.all([
+    getFiles(),
+    user.activeClientId ? getClient(user.activeClientId) : Promise.resolve(null),
+  ]);
 
   return (
     <FilesClient
+      key={user.activeClientId ?? 'organization'}
       initialFiles={files}
       currentUserId={user.id}
       isAdmin={user.role === 'ADMIN'}
+      readOnly={activeClient?.status === 'ARCHIVED'}
     />
   );
 }

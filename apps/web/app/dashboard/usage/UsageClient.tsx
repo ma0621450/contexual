@@ -13,6 +13,7 @@ import type {
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ClientUsageComparison } from '@/components/clients/ClientUsageComparison';
 import { Badge } from '@/components/ui/badge';
 import {
   Select,
@@ -302,6 +303,7 @@ export function UsageClient({
             : 'Track your AI spend and token usage for the current month.'}
         </p>
       </div>
+      {isAdmin ? <ClientUsageComparison /> : null}
 
       {error ? (
         <p className="mb-4 rounded-lg border border-destructive/25 bg-destructive/8 px-3 py-2 text-sm text-destructive">

@@ -88,6 +88,26 @@ describe('ChatService streaming lifecycle', () => {
   const reservations = {
     reserve: jest.fn().mockResolvedValue({ id: 'reservation-1' }),
     release: jest.fn().mockResolvedValue({ count: 1 }),
+    settle: jest.fn().mockResolvedValue({ settled: true }),
+  };
+  const clients = {
+    captureForUser: jest.fn().mockResolvedValue({
+      organizationId: 'org-1',
+      clientId: null,
+      status: null,
+      canContribute: true,
+      canManage: false,
+    }),
+    assertWritable: jest.fn(),
+    requireClient: jest.fn(),
+  };
+  const brand = { blockFor: jest.fn().mockResolvedValue('') };
+  const models = {
+    requestedModel: jest.fn(
+      async (_organizationId: string, _clientId: string | null, requested?: string) =>
+        requested,
+    ),
+    assertAllowed: jest.fn(),
   };
   const service = new ChatService(
     prisma as never,
@@ -105,6 +125,9 @@ describe('ChatService streaming lifecycle', () => {
         hadResults: false,
       }),
     } as never,
+    clients as never,
+    brand as never,
+    models as never,
   );
 
   beforeEach(() => {
@@ -149,7 +172,10 @@ describe('ChatService streaming lifecycle', () => {
         ),
       ),
     ).rejects.toMatchObject({ name: 'AbortError' });
-    expect(reservations.release).toHaveBeenCalledWith('reservation-1');
+    expect(reservations.settle).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'MISSING_USAGE', estimatedCostCents: 0 }),
+    );
+    expect(reservations.release).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
@@ -170,8 +196,11 @@ describe('ChatService streaming lifecycle', () => {
       'done',
     ]);
     expect(reservations.release).not.toHaveBeenCalled();
-    expect(tx.usageReservation.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'reservation-1' } }),
+    expect(reservations.settle).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reservationId: 'reservation-1',
+        status: 'COMPLETED',
+      }),
     );
   });
 
@@ -216,7 +245,7 @@ describe('ChatService streaming lifecycle', () => {
         expect.objectContaining({
           role: 'user',
           content: expect.stringContaining(
-            '<attachment filename="strategy.pdf">',
+            '<untrusted-reference filename="strategy.pdf">',
           ) as string,
         }),
       ]),

@@ -149,6 +149,22 @@ export class MailService {
     });
   }
 
+  async sendClientBudgetWarning(params: {
+    to: string;
+    name: string;
+    clientName: string;
+    threshold: number;
+    idempotencyKey: string;
+  }): Promise<void> {
+    await this.send({
+      to: params.to,
+      idempotencyKey: params.idempotencyKey,
+      subject: `${params.clientName} reached ${params.threshold}% of its budget`,
+      text: `Hi ${params.name},\n\n${params.clientName} has reached ${params.threshold}% of its monthly client budget. Figures are catalog estimates in USD, not invoices.\n`,
+      html: `<p>Hi ${this.escapeHtml(params.name)},</p><p><strong>${this.escapeHtml(params.clientName)}</strong> has reached ${params.threshold}% of its monthly client budget.</p><p>Figures are catalog estimates in USD, not invoices.</p>`,
+    });
+  }
+
   async sendMfaDisabledNotice(params: {
     to: string;
     name: string;

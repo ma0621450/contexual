@@ -17,6 +17,7 @@ import type { AuthUser } from '../auth/auth.types';
 import { getActiveMembership } from '../auth/auth.types';
 import { PrismaService } from '../database/prisma.service';
 import { getPlanLimits } from '../organizations/plan-limits';
+import { ClientAccessService } from '../clients/client-access.service';
 import { sniffFileContent } from './content-sniffer';
 import { StorageService } from './storage.service';
 
@@ -49,15 +50,18 @@ export class FilesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly clientAccess: ClientAccessService,
   ) {}
 
   /** Org-shared files plus the caller's private (USER) files. */
   visibleToUserWhere(
     organizationId: string,
     userId: string,
+    clientId: string | null = null,
   ): Prisma.StoredFileWhereInput {
     return {
       organizationId,
+      clientId,
       OR: [
         { visibility: FileVisibility.ORGANIZATION },
         { visibility: FileVisibility.USER, ownerUserId: userId },
@@ -65,10 +69,11 @@ export class FilesService {
     };
   }
 
-  list(organizationId: string, userId: string) {
+  async list(organizationId: string, userId: string) {
+    const context = await this.clientAccess.captureForUser(organizationId, userId);
     return this.prisma.withTenant(organizationId, (tx) =>
       tx.storedFile.findMany({
-        where: this.visibleToUserWhere(organizationId, userId),
+        where: this.visibleToUserWhere(organizationId, userId, context.clientId),
         select: fileListSelect,
         orderBy: { createdAt: 'desc' },
         take: 100,
@@ -91,6 +96,10 @@ export class FilesService {
       sourceConnectionId?: string | null;
       /** Replace an existing StoredFile row (connector re-sync). */
       replaceFileId?: string;
+      /** When set, the file is stored on this client. Null is the organization library. */
+      clientId?: string | null;
+      /** User uploads follow the active client and are refused while it is archived. */
+      bindActiveClient?: boolean;
     },
   ) {
     const sizeBytes = file.buffer.length;
@@ -120,13 +129,27 @@ export class FilesService {
         `File exceeds this plan's ${Math.floor(maxFileBytes / 1_000_000)} MB limit`,
       );
     }
+    let clientId = options?.clientId ?? null;
+    if (options?.bindActiveClient) {
+      const context = await this.clientAccess.captureForUser(organizationId, userId);
+      this.clientAccess.assertWritable(context);
+      clientId = context.clientId;
+    }
     const objectId = randomUUID();
-    const storageKey = await this.storage.putQuarantine(
-      organizationId,
-      objectId,
-      file.buffer,
-      sniffed.mimeType,
-    );
+    const storageKey = clientId
+      ? await this.storage.putClientQuarantine(
+          organizationId,
+          clientId,
+          objectId,
+          file.buffer,
+          sniffed.mimeType,
+        )
+      : await this.storage.putQuarantine(
+          organizationId,
+          objectId,
+          file.buffer,
+          sniffed.mimeType,
+        );
 
     try {
       return await this.prisma.withTenant(organizationId, async (tx) => {
@@ -174,6 +197,7 @@ export class FilesService {
             visibility,
             ownerUserId,
             sourceConnectionId: options?.sourceConnectionId ?? null,
+            clientId,
             processingJob: {
               create: {
                 organizationId,
@@ -200,20 +224,26 @@ export class FilesService {
       ? filename
       : `${filename}.txt`;
     const body = Buffer.from(content, 'utf8');
-    return this.createUpload(organizationId, userId, {
-      originalname: normalizedFilename,
-      mimetype: 'text/plain',
-      size: body.length,
-      buffer: body,
-    });
+    return this.createUpload(
+      organizationId,
+      userId,
+      {
+        originalname: normalizedFilename,
+        mimetype: 'text/plain',
+        size: body.length,
+        buffer: body,
+      },
+      { bindActiveClient: true },
+    );
   }
 
   async getFile(organizationId: string, userId: string, fileId: string) {
+    const context = await this.clientAccess.captureForUser(organizationId, userId);
     const file = await this.prisma.withTenant(organizationId, (tx) =>
       tx.storedFile.findFirst({
         where: {
           id: fileId,
-          ...this.visibleToUserWhere(organizationId, userId),
+          ...this.visibleToUserWhere(organizationId, userId, context.clientId),
         },
       }),
     );
@@ -222,11 +252,12 @@ export class FilesService {
   }
 
   async getDetail(organizationId: string, userId: string, fileId: string) {
+    const context = await this.clientAccess.captureForUser(organizationId, userId);
     const file = await this.prisma.withTenant(organizationId, (tx) =>
       tx.storedFile.findFirst({
         where: {
           id: fileId,
-          ...this.visibleToUserWhere(organizationId, userId),
+          ...this.visibleToUserWhere(organizationId, userId, context.clientId),
         },
         select: {
           ...fileListSelect,
@@ -278,19 +309,29 @@ export class FilesService {
     organizationId: string,
     userId: string,
     fileIds: string[],
+    clientId: string | null = null,
   ) {
     if (fileIds.length === 0) return [];
     const uniqueIds = [...new Set(fileIds)];
     const files = await this.prisma.withTenant(organizationId, (tx) =>
       tx.storedFile.findMany({
         where: {
-          ...this.visibleToUserWhere(organizationId, userId),
+          ...this.visibleToUserWhere(organizationId, userId, clientId),
           id: { in: uniqueIds },
           processingStatus: FileProcessingStatus.READY,
         },
       }),
     );
     if (files.length !== uniqueIds.length) {
+      const any = await this.prisma.withTenant(organizationId, (tx) =>
+        tx.storedFile.findMany({
+          where: { organizationId, id: { in: uniqueIds } },
+          select: { clientId: true },
+        }),
+      );
+      if (any.some((file) => (file.clientId ?? null) !== clientId)) {
+        throw new NotFoundException('File not found');
+      }
       throw new ConflictException(
         'One or more attachments are unavailable or still processing',
       );
@@ -305,6 +346,7 @@ export class FilesService {
     limit = 5,
     scopeFileIds?: string[],
     embeddingApiKey?: string,
+    clientId: string | null = null,
   ) {
     const terms = query
       .toLowerCase()
@@ -317,7 +359,7 @@ export class FilesService {
     const files = await this.prisma.withTenant(organizationId, (tx) =>
       tx.storedFile.findMany({
         where: {
-          ...this.visibleToUserWhere(organizationId, userId),
+          ...this.visibleToUserWhere(organizationId, userId, clientId),
           processingStatus: FileProcessingStatus.READY,
           extractedText: { not: null },
           ...(scopeFileIds?.length ? { id: { in: scopeFileIds } } : {}),

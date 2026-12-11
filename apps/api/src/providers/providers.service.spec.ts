@@ -1,4 +1,5 @@
 import { AiProvider } from '@contexual/database';
+import { BadRequestException } from '@nestjs/common';
 import { ProvidersService } from './providers.service';
 
 describe('ProvidersService model catalog', () => {
@@ -25,5 +26,38 @@ describe('ProvidersService model catalog', () => {
         ),
       ).toHaveLength(1);
     }
+  });
+
+  it('turns an unreadable stored provider key into a reconnect error', async () => {
+    const prisma = {
+      organizationProvider: {
+        findUnique: jest.fn().mockResolvedValue({
+          provider: AiProvider.OPENAI,
+          apiKeyCiphertext: 'cipher',
+          apiKeyIv: 'iv',
+          defaultModel: 'gpt-5.6-luna',
+          baseUrl: null,
+        }),
+      },
+    };
+    const encryption = {
+      decrypt: jest.fn(() => {
+        throw new Error('Malformed ciphertext');
+      }),
+    };
+    const service = new ProvidersService(
+      prisma as never,
+      encryption as never,
+      null as never,
+    );
+
+    await expect(
+      service.getDecryptedKey('org', AiProvider.OPENAI),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.getDecryptedKey('org', AiProvider.OPENAI),
+    ).rejects.toThrow(
+      'The stored provider key could not be read. Reconnect the provider.',
+    );
   });
 });

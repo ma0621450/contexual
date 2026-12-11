@@ -36,6 +36,7 @@ type Props = {
   initialFiles: StoredFile[];
   currentUserId: string;
   isAdmin: boolean;
+  readOnly?: boolean;
 };
 
 const STATUS_PRESENTATION: Record<
@@ -57,6 +58,7 @@ export function FilesClient({
   initialFiles,
   currentUserId,
   isAdmin,
+  readOnly = false,
 }: Props) {
   const [files, setFiles] = useState(initialFiles);
   const [uploading, setUploading] = useState(false);
@@ -148,6 +150,11 @@ export function FilesClient({
           <p className="mt-0.5 max-w-md text-[16px] leading-7 text-[#a1a1aa]">
             Upload text, PDF, and DOCX files to use in chats.
           </p>
+          {readOnly ? (
+            <p className="mt-3 text-sm text-[#a1a1aa]">
+              This client is archived. Files stay available. New uploads are turned off.
+            </p>
+          ) : null}
         </div>
         <div>
           <input
@@ -156,7 +163,7 @@ export function FilesClient({
             accept=".txt,.md,.csv,.json,.pdf,.docx,text/plain,text/markdown,text/csv,application/json,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             className="sr-only"
             aria-label="Choose a file to upload"
-            disabled={uploading}
+            disabled={uploading || readOnly}
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (file) void uploadFile(file);
@@ -165,7 +172,7 @@ export function FilesClient({
           />
           <Button
             onClick={() => inputRef.current?.click()}
-            disabled={uploading}
+            disabled={uploading || readOnly}
             aria-busy={uploading}
             className="h-9 min-w-[148px] rounded-lg bg-[#2a2a2a] px-5 text-white hover:bg-[#333333] focus-visible:ring-white/50"
           >

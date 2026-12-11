@@ -285,10 +285,17 @@ export class ProvidersService {
 
     if (!connection) return null;
 
-    const apiKey = this.encryption.decrypt({
-      ciphertext: connection.apiKeyCiphertext,
-      iv: connection.apiKeyIv,
-    });
+    let apiKey: string;
+    try {
+      apiKey = this.encryption.decrypt({
+        ciphertext: connection.apiKeyCiphertext,
+        iv: connection.apiKeyIv,
+      });
+    } catch {
+      throw new BadRequestException(
+        'The stored provider key could not be read. Reconnect the provider.',
+      );
+    }
 
     return {
       provider: connection.provider,

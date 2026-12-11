@@ -325,6 +325,9 @@ export class MembersService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        SELECT set_config('app.organization_id', ${organizationId}, true)
+      `;
       await lockUserRow(tx, targetUserId);
       if (membership.role === MembershipRole.ADMIN) {
         await assertAdminDepartureAllowed(tx, organizationId, targetUserId);

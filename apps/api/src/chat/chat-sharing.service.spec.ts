@@ -8,6 +8,7 @@ type StoredConversation = {
   id: string;
   organizationId: string;
   userId: string;
+  clientId: string | null;
   title: string;
   model: string;
   provider: string;
@@ -50,6 +51,12 @@ function matches(
     return false;
   }
   if (where.userId && conversation.userId !== where.userId) return false;
+  if (
+    Object.prototype.hasOwnProperty.call(where, 'clientId') &&
+    (conversation.clientId ?? null) !== (where.clientId ?? null)
+  ) {
+    return false;
+  }
   if (where.shareToken && conversation.shareToken !== where.shareToken)
     return false;
   if (
@@ -92,6 +99,7 @@ function createHarness(options?: { policy?: Policy; maxExpiry?: MaxExpiry }) {
     id: 'conv-1',
     organizationId: 'org-1',
     userId: 'owner-1',
+    clientId: null,
     title: 'Launch',
     model: 'gpt',
     provider: 'OPENAI',
@@ -162,6 +170,18 @@ function createHarness(options?: { policy?: Policy; maxExpiry?: MaxExpiry }) {
     auditService as never,
     {} as never,
     {} as never,
+    {} as never,
+    {} as never,
+    {
+      captureForUser: jest.fn(() => ({
+        organizationId: 'org-1',
+        clientId: null,
+        status: null,
+        canContribute: true,
+        canManage: false,
+      })),
+      assertWritable: jest.fn(),
+    } as never,
     {} as never,
     {} as never,
   );

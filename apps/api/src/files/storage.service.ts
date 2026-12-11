@@ -78,13 +78,28 @@ export class StorageService {
     return key;
   }
 
+  async putClientQuarantine(
+    organizationId: string,
+    clientId: string,
+    objectId: string,
+    body: Buffer,
+    contentType: string,
+  ): Promise<string> {
+    const key = `quarantine/${organizationId}/clients/${clientId}/${objectId}`;
+    await this.put(key, body, contentType);
+    return key;
+  }
+
   async promote(
     sourceKey: string,
     organizationId: string,
     objectId: string,
     contentType: string,
   ): Promise<string> {
-    const destinationKey = `clean/${organizationId}/${objectId}`;
+    const clientMatch = sourceKey.match(/\/clients\/([^/]+)\//);
+    const destinationKey = clientMatch
+      ? `clean/${organizationId}/clients/${clientMatch[1]}/${objectId}`
+      : `clean/${organizationId}/${objectId}`;
     if (sourceKey === destinationKey) return destinationKey;
 
     if (this.s3 && this.bucket) {

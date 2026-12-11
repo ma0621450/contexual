@@ -206,6 +206,8 @@ type ChatClientProps = {
     enabledModels: string[];
   }>;
   defaultModel: string | null;
+  clientAllowedModelIds?: string[];
+  clientDefaultModel?: string | null;
   models: ProviderModel[];
   initialFiles: StoredFile[];
   mcpServers?: McpServerStatus[];
@@ -214,6 +216,7 @@ type ChatClientProps = {
   initialConversationId?: string | null;
   initialDetail?: ConversationDetail | null;
   readOnly?: boolean;
+  clientArchived?: boolean;
   publicView?: boolean;
   sharingPolicy?: PublicSharingPolicy;
   shareMaxExpiry?: PublicShareMaxExpiry;
@@ -247,6 +250,8 @@ export function ChatClient({
   providerConnected,
   connectedProviders = [],
   defaultModel,
+  clientAllowedModelIds = [],
+  clientDefaultModel = null,
   models,
   initialFiles,
   mcpServers = [],
@@ -255,6 +260,7 @@ export function ChatClient({
   initialConversationId = null,
   initialDetail = null,
   readOnly = false,
+  clientArchived = false,
   publicView = false,
   sharingPolicy = 'ENABLED',
   shareMaxExpiry = 'UNLIMITED',
@@ -275,17 +281,18 @@ export function ChatClient({
     }
     return ids;
   }, [connectedProviders]);
-  const availableModels = useMemo(
-    () =>
-      models.filter(
-        (item) =>
-          enabledModelIds.has(item.id) &&
-          (connectedProviders ?? []).some(
-            (connection) => connection.provider === item.provider,
-          ),
-      ),
-    [models, enabledModelIds, connectedProviders],
-  );
+  const availableModels = useMemo(() => {
+    const clientAllowlist =
+      clientAllowedModelIds.length > 0 ? new Set(clientAllowedModelIds) : null;
+    return models.filter(
+      (item) =>
+        enabledModelIds.has(item.id) &&
+        (connectedProviders ?? []).some(
+          (connection) => connection.provider === item.provider,
+        ) &&
+        (!clientAllowlist || clientAllowlist.has(item.id)),
+    );
+  }, [models, enabledModelIds, connectedProviders, clientAllowedModelIds]);
   const modelsByProvider = useMemo(() => {
     const groups = new Map<string, ProviderModel[]>();
     for (const model of availableModels) {
@@ -296,6 +303,7 @@ export function ChatClient({
     return [...groups.entries()];
   }, [availableModels]);
   const defaultNewChatModel =
+    availableModels.find((item) => item.id === clientDefaultModel)?.id ??
     availableModels.find((item) => item.id === defaultModel)?.id ??
     availableModels.find((item) => item.isDefault)?.id ??
     availableModels[0]?.id ??
@@ -717,7 +725,7 @@ export function ChatClient({
   }
 
   async function sendMessage(content: string) {
-    if (!content || sending) return;
+    if (!content || sending || readOnly || clientArchived) return;
 
     const speakReply = voice.armReply() && !compareModel;
     if (speakReply) voice.beginReply();
@@ -1314,6 +1322,7 @@ export function ChatClient({
   }
 
   async function uploadFiles(files: File[]) {
+    if (readOnly || clientArchived) return;
     const availableSlots = Math.max(
       0,
       MAX_ATTACHMENTS - attachments.length - pendingUploads.length,
@@ -1466,6 +1475,7 @@ export function ChatClient({
   const canSend =
     !sending &&
     !uploading &&
+    !clientArchived &&
     providerConnected &&
     model.length > 0 &&
     (input.trim().length > 0 || attachments.length > 0);
@@ -1604,7 +1614,7 @@ export function ChatClient({
             <Input
               value={renameDraft}
               onChange={(event) => setRenameDraft(event.target.value)}
-              className="h-8 text-xs"
+              className="h-8 rounded-[10px] border-white/10 bg-white/[0.03] text-xs text-white shadow-none focus-visible:border-white/30 focus-visible:ring-white/20"
               autoFocus
               onKeyDown={(event) => {
                 if (event.key === 'Escape') {
@@ -1612,7 +1622,12 @@ export function ChatClient({
                 }
               }}
             />
-            <Button type="submit" size="icon" className="size-8 shrink-0">
+            <Button
+              type="submit"
+              size="icon"
+              aria-label="Save name"
+              className="size-8 shrink-0 rounded-[10px] border border-white/15 bg-white/10 text-white shadow-none hover:bg-white/20 focus-visible:ring-white/40 focus-visible:ring-offset-0"
+            >
               <CheckIcon className="size-3.5" />
             </Button>
           </form>
@@ -1910,7 +1925,7 @@ export function ChatClient({
                 <Input
                   value={renameDraft}
                   onChange={(event) => setRenameDraft(event.target.value)}
-                  className="h-8 text-xs"
+                  className="h-8 rounded-[10px] border-white/10 bg-white/[0.03] text-xs text-white shadow-none focus-visible:border-white/30 focus-visible:ring-white/20"
                   autoFocus
                   aria-label="Project name"
                   onKeyDown={(event) => {
@@ -1991,7 +2006,7 @@ export function ChatClient({
             onChange={(event) => setSidebarSearch(event.target.value)}
             placeholder="Search anything..."
             aria-label="Search conversations"
-            className="h-9 rounded-xl border-white/10 bg-transparent pr-10 pl-8 text-xs"
+            className="h-9 rounded-xl border-white/10 bg-transparent pr-10 pl-8 text-xs text-white shadow-none placeholder:text-[#737373] focus-visible:border-white/30 focus-visible:ring-white/20"
           />
           <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[11px] text-[#737373]">
             ⌘K
@@ -2058,13 +2073,18 @@ export function ChatClient({
                   onChange={(event) => setFolderDraft(event.target.value)}
                   placeholder="New project"
                   aria-label="New project name"
-                  className="h-8 text-xs"
+                  className="h-8 rounded-[10px] border-white/10 bg-white/[0.03] text-xs text-white shadow-none placeholder:text-[#737373] focus-visible:border-white/30 focus-visible:ring-white/20"
                   autoFocus
                   onKeyDown={(event) => {
                     if (event.key === 'Escape') setCreatingProject(false);
                   }}
                 />
-                <Button type="submit" size="icon" className="size-8 shrink-0">
+                <Button
+                  type="submit"
+                  size="icon"
+                  aria-label="Create project"
+                  className="size-8 shrink-0 rounded-[10px] border border-white/15 bg-white/10 text-white shadow-none hover:bg-white/20 focus-visible:ring-white/40 focus-visible:ring-offset-0"
+                >
                   <PlusIcon className="size-3.5" />
                 </Button>
               </form>
@@ -2357,6 +2377,12 @@ export function ChatClient({
           <div className="border-b border-primary/20 bg-primary/5 px-4 py-2 text-center text-xs text-muted-foreground">
             Shared conversation — read only. Sign in to your workspace to start
             your own chats.
+          </div>
+        ) : null}
+        {clientArchived ? (
+          <div className="border-b border-primary/20 bg-primary/5 px-4 py-2 text-center text-xs text-muted-foreground">
+            This client is archived. History stays available. New messages are
+            turned off.
           </div>
         ) : null}
 
@@ -2802,8 +2828,13 @@ export function ChatClient({
                 rows={1}
                 placeholder="Describe what you want to build"
                 aria-label="Message"
+                title={
+                  clientArchived
+                    ? 'This client is archived. New messages are turned off.'
+                    : undefined
+                }
                 className="max-h-50 min-h-[72px] resize-none rounded-none border-0 bg-transparent px-4 pt-4 shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
-                disabled={sending || !providerConnected}
+                disabled={sending || !providerConnected || clientArchived}
               />
 
               {voice.listening ? (
@@ -2824,7 +2855,7 @@ export function ChatClient({
                     voice.listening && 'border-white/40 bg-white/15 text-white',
                     voice.speaking && 'animate-pulse',
                   )}
-                  disabled={sending || !providerConnected}
+                  disabled={sending || !providerConnected || clientArchived}
                   aria-pressed={voice.listening}
                   title={
                     voice.listening

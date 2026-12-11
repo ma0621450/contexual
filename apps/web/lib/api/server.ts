@@ -12,6 +12,7 @@ export type CurrentUser = {
   name: string;
   emailVerifiedAt: string | null;
   activeOrganizationId: string | null;
+  activeClientId?: string | null;
   role: OrganizationRole | null;
   memberships: {
     id: string;
@@ -355,6 +356,12 @@ export async function getRetentionSettings(): Promise<RetentionSettings> {
   );
 }
 
+export async function getClient(clientId: string) {
+  return serverFetch<{ id: string; status: 'ACTIVE' | 'ARCHIVED'; name: string }>(
+    `/clients/${clientId}`,
+  );
+}
+
 export async function getSharingSettings(): Promise<SharingSettings> {
   const settings = await serverFetch<SharingSettings>('/organizations/sharing');
   return settings ?? { policy: 'ENABLED', maxExpiry: 'UNLIMITED' };
@@ -458,6 +465,13 @@ export async function getOrganizations(): Promise<OrganizationMembership[]> {
 
 export async function getProviderStatus(): Promise<ProviderStatus | null> {
   return serverFetch<ProviderStatus>('/organizations/providers');
+}
+
+export async function getClientModelPolicy(clientId: string): Promise<{
+  allowedModelIds: string[];
+  defaultModel: string | null;
+} | null> {
+  return serverFetch(`/clients/${clientId}/model-policy`);
 }
 
 export async function getProviderModels(): Promise<ProviderModel[]> {

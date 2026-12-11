@@ -45,6 +45,7 @@ type Props = {
   initialMemories: MemoryItem[];
   initialPreferences: MemoryPreferences;
   isAdmin: boolean;
+  readOnly?: boolean;
 };
 
 type Scope = MemoryItem['scope'];
@@ -74,6 +75,7 @@ export function MemoriesClient({
   initialMemories,
   initialPreferences,
   isAdmin,
+  readOnly = false,
 }: Props) {
   const [memories, setMemories] = useState(initialMemories);
   const [preferences, setPreferences] = useState(initialPreferences);
@@ -273,6 +275,7 @@ export function MemoriesClient({
 
   const canEditOpen =
     openMemory !== null &&
+    !readOnly &&
     (openMemory.scope === 'USER' || isAdmin);
 
   return (
@@ -284,6 +287,11 @@ export function MemoriesClient({
         <p className="mt-1 text-[15px] leading-6 text-[#a1a1aa]">
           Upload documents, images, and PDFs to use in chats
         </p>
+        {readOnly ? (
+          <p className="mt-3 text-sm text-[#a1a1aa]">
+            This client is archived. Memories stay available. New memories are turned off.
+          </p>
+        ) : null}
       </div>
 
       <div className="mt-8 divide-y divide-white/10 border-y border-white/10">
@@ -298,7 +306,7 @@ export function MemoriesClient({
           </div>
           <Switch
             checked={preferences.generateMemoryFromChats}
-            disabled={preferencePending !== null}
+            disabled={readOnly || preferencePending !== null}
             onCheckedChange={(checked) =>
               void updatePreference('generateMemoryFromChats', checked)
             }
@@ -317,7 +325,7 @@ export function MemoriesClient({
           </div>
           <Switch
             checked={preferences.includeSensitiveTopicsInMemory}
-            disabled={preferencePending !== null}
+            disabled={readOnly || preferencePending !== null}
             onCheckedChange={(checked) =>
               void updatePreference('includeSensitiveTopicsInMemory', checked)
             }
@@ -342,7 +350,7 @@ export function MemoriesClient({
               accept={TEXT_IMPORT}
               className="sr-only"
               aria-label="Upload a memory export"
-              disabled={saving}
+              disabled={saving || readOnly}
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 if (file) void importFile(file);
@@ -352,7 +360,7 @@ export function MemoriesClient({
             <Button
               type="button"
               onClick={() => importRef.current?.click()}
-              disabled={saving}
+              disabled={saving || readOnly}
               className="h-9 min-w-[108px] rounded-lg border border-white/15 bg-[#1f1f1f] px-5 text-white hover:bg-[#2a2a2a]"
             >
               Upload
@@ -380,7 +388,7 @@ export function MemoriesClient({
       <MemorySection
         heading="Profile"
         memories={profiles}
-        canAdd
+        canAdd={!readOnly}
         onAdd={() => openCreate('USER')}
         onOpen={(memory) => {
           setChangeText('');
@@ -390,7 +398,7 @@ export function MemoriesClient({
       <MemorySection
         heading="Topic"
         memories={topics}
-        canAdd={isAdmin}
+        canAdd={isAdmin && !readOnly}
         onAdd={() => openCreate('ORGANIZATION')}
         onOpen={(memory) => {
           setChangeText('');

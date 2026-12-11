@@ -23,6 +23,9 @@ vi.mock('next/link', () => ({
     </a>
   ),
 }));
+vi.mock('@/components/clients/ClientSwitcher', () => ({
+  ClientSwitcher: () => <div>Client switcher</div>,
+}));
 vi.mock('@/components/dashboard/OrganizationSwitcher', () => ({
   OrganizationSwitcher: () => <div>Organization switcher</div>,
 }));
@@ -32,6 +35,7 @@ vi.mock('@/components/dashboard/UserMenu', () => ({
 vi.mock('@/lib/api/client', () => ({ apiFetch: vi.fn() }));
 
 const props = {
+  activeClientId: null,
   user: { name: 'Member', email: 'member@example.com', role: 'MEMBER' },
   organizations: [
     {

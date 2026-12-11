@@ -13,7 +13,13 @@ import {
 } from '../auth/auth.utils';
 
 const MEMBERSHIP_SELECT = {
-  select: { id: true, organizationId: true, role: true, suspended: true },
+  select: {
+    id: true,
+    organizationId: true,
+    role: true,
+    suspended: true,
+    activeClientId: true,
+  },
 } as const;
 
 @Injectable()
@@ -320,6 +326,7 @@ export class UsersService {
       name: user.name,
       emailVerifiedAt: user.emailVerifiedAt,
       activeOrganizationId: user.activeOrganizationId,
+      activeClientId: activeMembership?.activeClientId ?? null,
       role: activeMembership?.role ?? null,
       memberships: user.memberships,
       hasAvatar,

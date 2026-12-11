@@ -9,6 +9,7 @@ import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import type { OrganizationMembership } from '@/lib/api/server';
 import { CommandPalette } from '@/components/dashboard/CommandPalette';
+import { ClientSwitcher } from '@/components/clients/ClientSwitcher';
 import { OrganizationSwitcher } from '@/components/dashboard/OrganizationSwitcher';
 import { UserMenu } from '@/components/dashboard/UserMenu';
 import {
@@ -45,6 +46,7 @@ type DashboardShellProps = {
   user: { name: string; email: string; role: string };
   organizations: OrganizationMembership[];
   activeOrganizationId: string;
+  activeClientId: string | null;
   banner?: ReactNode;
 };
 
@@ -54,6 +56,7 @@ export function DashboardShell({
   user,
   organizations,
   activeOrganizationId,
+  activeClientId,
   banner,
 }: DashboardShellProps) {
   const pathname = usePathname();
@@ -173,6 +176,10 @@ export function DashboardShell({
           </nav>
 
           <div className={cn('mt-4', collapsed && !mobileOpen && 'flex justify-center')}>
+            <ClientSwitcher
+              activeClientId={activeClientId}
+              compact={collapsed && !mobileOpen}
+            />
             <OrganizationSwitcher
               organizations={organizations}
               activeOrganizationId={activeOrganizationId}

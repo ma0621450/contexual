@@ -53,7 +53,9 @@ export class FilesController {
     @UploadedFile() file?: UploadedFilePayload,
   ) {
     if (!file) throw new BadRequestException('Choose a file to upload');
-    return this.filesService.createUpload(organizationId, user.id, file);
+    return this.filesService.createUpload(organizationId, user.id, file, {
+      bindActiveClient: true,
+    });
   }
 
   @Post('text')

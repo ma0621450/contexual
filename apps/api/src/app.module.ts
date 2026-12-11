@@ -6,6 +6,7 @@ import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
 import { BillingModule } from './billing/billing.module';
 import { ChatModule } from './chat/chat.module';
+import { ClientsModule } from './clients/clients.module';
 import { CryptoModule } from './common/crypto/crypto.module';
 import { DatabaseModule } from './database/database.module';
 import { FilesModule } from './files/files.module';
@@ -44,6 +45,7 @@ import { ImpersonationInterceptor } from './common/interceptors/impersonation.in
     ProvidersModule,
     McpModule,
     ConnectorsModule,
+    ClientsModule,
     ChatModule,
     BillingModule,
     PlatformModule,

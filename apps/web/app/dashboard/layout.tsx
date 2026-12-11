@@ -48,6 +48,7 @@ export default async function DashboardLayout({
       user={{ name: user.name, email: user.email, role: user.role }}
       organizations={organizations}
       activeOrganizationId={user.activeOrganizationId}
+      activeClientId={user.activeClientId ?? null}
       banner={user.isImpersonated ? <ImpersonationBanner /> : null}
     >
       {children}

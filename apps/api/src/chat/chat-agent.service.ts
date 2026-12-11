@@ -37,6 +37,7 @@ export class ChatAgentService {
     webSearch: boolean;
     mcpServerIds?: string[];
     folderFileIds?: string[];
+    clientId?: string | null;
     provider: AiProvider;
     apiKey: string;
     model: string;
@@ -76,6 +77,7 @@ export class ChatAgentService {
     webSearch: boolean;
     mcpServerIds?: string[];
     folderFileIds?: string[];
+    clientId?: string | null;
     provider: AiProvider;
     apiKey: string;
     model: string;
@@ -156,6 +158,7 @@ export class ChatAgentService {
       userId: string;
       webSearch: boolean;
       folderFileIds?: string[];
+      clientId?: string | null;
       provider: AiProvider;
       apiKey: string;
       model: string;
@@ -301,6 +304,7 @@ export class ChatAgentService {
       organizationId: string;
       userId: string;
       folderFileIds?: string[];
+      clientId?: string | null;
     },
     embeddingKey?: string,
     mcpBindings: Map<string, McpToolBinding> = new Map(),
@@ -375,6 +379,7 @@ export class ChatAgentService {
       organizationId: string;
       userId: string;
       folderFileIds?: string[];
+      clientId?: string | null;
     },
     embeddingKey?: string,
   ): Promise<{
@@ -473,6 +478,7 @@ export class ChatAgentService {
           5,
           input.folderFileIds?.length ? input.folderFileIds : undefined,
           embeddingKey,
+          input.clientId ?? null,
         )
       : [];
     events.push({
@@ -504,6 +510,7 @@ export class ChatAgentService {
     userId: string;
     webSearch: boolean;
     folderFileIds?: string[];
+    clientId?: string | null;
   }) {
     const events: ChatStreamEvent[] = [];
     const parts: string[] = [];

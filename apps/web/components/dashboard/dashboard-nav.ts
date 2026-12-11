@@ -27,6 +27,12 @@ export const DASHBOARD_NAV: DashboardNavItem[] = [
     group: 'Workspace',
   },
   {
+    href: '/dashboard/clients',
+    label: 'Clients',
+    icon: '/brand/nav/team.svg',
+    group: 'Workspace',
+  },
+  {
     href: '/dashboard/team',
     label: 'Team',
     icon: '/brand/nav/team.svg',

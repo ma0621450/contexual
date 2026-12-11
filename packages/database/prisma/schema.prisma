@@ -65,6 +65,48 @@ enum OrganizationJoinRequestStatus {
 enum MemoryScope {
   USER
   ORGANIZATION
+  CLIENT
+}
+
+enum ClientWorkspaceStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum ClientAssignmentRole {
+  MANAGER
+  CONTRIBUTOR
+  VIEWER
+}
+
+enum ClientAccessMode {
+  RESTRICTED
+  SHARED
+}
+
+enum ClientAssetKind {
+  LOGO
+  GUIDELINE
+  REFERENCE
+  OTHER
+}
+
+enum ClientBudgetEnforcement {
+  OFF
+  SOFT
+  HARD
+}
+
+enum ClientBudgetNoticeStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum UsageLogStatus {
+  COMPLETED
+  INTERRUPTED
+  MISSING_USAGE
 }
 
 enum UsageReservationStatus {
@@ -253,6 +295,9 @@ model User {
   createdOrganizationDomains    OrganizationDomain[]            @relation("DomainCreator")
   joinRequests                  OrganizationJoinRequest[]       @relation("JoinRequester")
   resolvedJoinRequests          OrganizationJoinRequest[]       @relation("JoinResolver")
+  createdClients                ClientWorkspace[]               @relation("ClientCreator")
+  clientAssignments             ClientAssignment[]              @relation("ClientAssignee")
+  grantedClientAssignments      ClientAssignment[]              @relation("ClientAssigner")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -276,6 +321,8 @@ model Organization {
   /// Members must complete customer TOTP before a full session is usable.
   /// Existing workspaces stay off. This migration does not enable enforcement.
   enforceMfa                Boolean              @default(false)
+  /// RESTRICTED shows a client only to assignees. SHARED lets every member use clients.
+  clientAccessMode      ClientAccessMode     @default(RESTRICTED)
 
   planTier               PlanTier @default(FREE)
   maxMembers             Int      @default(3)
@@ -311,6 +358,7 @@ model Organization {
   impersonationGrants    ImpersonationGrant[]
   domains                OrganizationDomain[]
   joinRequests           OrganizationJoinRequest[]
+  clients                ClientWorkspace[]
 
   storageBytesUsed BigInt @default(0)
   storedFileCount  Int    @default(0)
@@ -390,9 +438,14 @@ model Membership {
 
   suspended Boolean @default(false)
 
+  /// Null is the organization workspace. Not cleared when that client is archived.
+  activeClientId String?
+
   user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  activeClient      ClientWorkspace?   @relation("MembershipActiveClient", fields: [organizationId, activeClientId], references: [organizationId, id], onDelete: Restrict)
   usageReservations UsageReservation[]
+  clientAssignments ClientAssignment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -486,8 +539,10 @@ model ChatFolder {
   name           String
   instructions   String? @db.Text
   defaultModel   String?
+  clientId       String?
 
   organization  Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client        ClientWorkspace? @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Restrict)
   user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   conversations Conversation[]
   files         ChatFolderFile[]
@@ -496,6 +551,7 @@ model ChatFolder {
   updatedAt DateTime @updatedAt
 
   @@index([organizationId, userId])
+  @@index([organizationId, clientId])
 }
 
 model ChatFolderFile {
@@ -527,9 +583,12 @@ model Conversation {
   webSearchEnabled Boolean    @default(false)
   /// MCP servers selected for this conversation's tool loop (empty = none).
   mcpServerIds     String[]   @default([])
+  /// Null is a private organization-workspace chat. Set only for a client workspace.
+  clientId         String?
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       ClientWorkspace? @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Restrict)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   folder       ChatFolder?  @relation(fields: [folderId], references: [id], onDelete: SetNull)
 
   messages  Message[]
@@ -547,6 +606,7 @@ model Conversation {
   @@index([organizationId, lastActivityAt])
   @@index([organizationId, shareToken])
   @@index([folderId])
+  @@index([organizationId, clientId, updatedAt])
 }
 
 model Memory {
@@ -557,15 +617,19 @@ model Memory {
   title          String
   content        String      @db.Text
   enabled        Boolean     @default(true)
+  /// Required when scope is CLIENT. Null for user and organization memories.
+  clientId       String?
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user         User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       ClientWorkspace? @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Restrict)
+  user         User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([organizationId, scope, enabled])
   @@index([organizationId, userId, enabled])
+  @@index([organizationId, clientId, scope])
 }
 
 model Message {
@@ -616,8 +680,11 @@ model StoredFile {
   /// Required when visibility is USER; the only member who may list/search/attach.
   ownerUserId         String?
   sourceConnectionId  String?
+  /// Null keeps the file in the organization library. A client file is not listed there.
+  clientId            String?
 
   organization     Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client           ClientWorkspace?     @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Restrict)
   uploadedBy       User                 @relation("FileUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
   ownerUser        User?                @relation("FileOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
   sourceConnection ConnectorConnection? @relation(fields: [sourceConnectionId], references: [id], onDelete: SetNull)
@@ -625,6 +692,7 @@ model StoredFile {
   processingJob    FileProcessingJob?
   folderLinks      ChatFolderFile[]
   connectorItems   ConnectorItem[]
+  clientAssets     ClientAsset[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -633,7 +701,9 @@ model StoredFile {
   @@index([organizationId, uploadedById])
   @@index([organizationId, processingStatus])
   @@index([organizationId, visibility, ownerUserId])
+  @@unique([organizationId, id])
   @@index([sourceConnectionId])
+  @@index([organizationId, clientId, createdAt])
 }
 
 /// External knowledge source linked to an organization or a single member.
@@ -854,14 +924,22 @@ model UsageLog {
   promptTokens       Int
   completionTokens   Int
   estimatedCostCents Int
+  /// Null on rows written before client workspaces. Not backfilled.
+  clientId           String?
+  /// Null on legacy rows. New rows always set this. Multiple nulls are allowed.
+  requestId          String?         @unique
+  /// Null on legacy rows. Reporting treats null as legacy completed usage.
+  status             UsageLogStatus?
 
-  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       ClientWorkspace? @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Restrict)
+  conversation Conversation?    @relation(fields: [conversationId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())
 
   @@index([organizationId, createdAt])
   @@index([organizationId, userId, createdAt])
+  @@index([organizationId, clientId, createdAt])
 }
 
 model UsageReservation {
@@ -875,9 +953,12 @@ model UsageReservation {
   expiresAt         DateTime
   createdAt         DateTime               @default(now())
   completedAt       DateTime?
+  /// Captured at reserve time. Null is the organization workspace.
+  clientId          String?
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  membership   Membership   @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       ClientWorkspace? @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Restrict)
+  membership   Membership       @relation(fields: [membershipId], references: [id], onDelete: Cascade)
 
   @@index([organizationId, status, expiresAt])
   @@index([membershipId, status, expiresAt])
@@ -1149,6 +1230,184 @@ model EmailOutbox {
 
   @@index([status, runAfter])
   @@index([lockedAt])
+}
+
+/// A client workspace inside an organization. Not a separate Promplex organization.
+model ClientWorkspace {
+  id             String                @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?               @db.Text
+  referenceCode  String?
+  status         ClientWorkspaceStatus @default(ACTIVE)
+  createdById    String
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User               @relation("ClientCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  assignments  ClientAssignment[]
+  brandKit     ClientBrandKit?
+  assets       ClientAsset[]
+  modelPolicy  ClientModelPolicy?
+  budget       ClientBudget?
+  notices      ClientBudgetNotice[]
+  conversations Conversation[]
+  folders      ChatFolder[]
+  memories     Memory[]
+  files        StoredFile[]
+  usageLogs    UsageLog[]
+  reservations UsageReservation[]
+  activeFor    Membership[]       @relation("MembershipActiveClient")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, referenceCode])
+  @@index([organizationId, status])
+}
+
+model ClientAssignment {
+  id             String               @id @default(cuid())
+  organizationId String
+  clientId       String
+  userId         String
+  role           ClientAssignmentRole
+  assignedById   String?
+
+  client       ClientWorkspace @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Cascade)
+  membership   Membership      @relation(fields: [userId, organizationId], references: [userId, organizationId], onDelete: Cascade)
+  user         User            @relation("ClientAssignee", fields: [userId], references: [id], onDelete: Cascade)
+  assignedBy   User?           @relation("ClientAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([clientId, userId])
+  @@index([organizationId, userId])
+}
+
+model ClientBrandKit {
+  id                   String  @id @default(cuid())
+  organizationId       String
+  clientId             String  @unique
+  displayName          String?
+  website              String?
+  description          String? @db.Text
+  primaryColor         String?
+  secondaryColor       String?
+  typeface             String?
+  tone                 String? @db.Text
+  writingStyle         String? @db.Text
+  preferredVocabulary  String? @db.Text
+  phrasesToAvoid       String? @db.Text
+  audience             String? @db.Text
+  customInstructions   String? @db.Text
+  goodExamples         String? @db.Text
+
+  client ClientWorkspace @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, clientId])
+}
+
+model ClientAsset {
+  id             String          @id @default(cuid())
+  organizationId String
+  clientId       String
+  fileId         String
+  kind           ClientAssetKind @default(REFERENCE)
+
+  client ClientWorkspace @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Restrict)
+  file   StoredFile      @relation(fields: [organizationId, fileId], references: [organizationId, id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@unique([clientId, fileId])
+  @@index([organizationId, clientId])
+}
+
+model ClientModelPolicy {
+  id              String   @id @default(cuid())
+  organizationId  String
+  clientId        String   @unique
+  allowedModelIds String[] @default([])
+  defaultModel    String?
+
+  client ClientWorkspace @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, clientId])
+}
+
+model ClientBudget {
+  id                  String                  @id @default(cuid())
+  organizationId      String
+  clientId            String                  @unique
+  monthlyLimitCents   Int?
+  currency            String                  @default("USD")
+  enforcement         ClientBudgetEnforcement @default(OFF)
+  warningPercentages  Int[]                   @default([80, 100])
+  spentCents          Int                     @default(0)
+  periodStartedAt     DateTime                @default(now())
+
+  client ClientWorkspace @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, clientId])
+}
+
+/// One notice per client, UTC billing period, and threshold. Dedupes budget mail.
+model ClientBudgetNotice {
+  id               String                   @id @default(cuid())
+  organizationId   String
+  clientId         String
+  periodStartedAt  DateTime
+  thresholdPercent Int
+  status           ClientBudgetNoticeStatus @default(PENDING)
+  attempts         Int                      @default(0)
+  maxAttempts      Int                      @default(5)
+  runAfter         DateTime                 @default(now())
+  lastError        String?
+
+  client ClientWorkspace @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([clientId, periodStartedAt, thresholdPercent])
+  @@index([status, runAfter])
+}
+
+/// Background CSV when a usage export exceeds the synchronous row cap.
+model ClientUsageExportJob {
+  id             String                      @id @default(cuid())
+  organizationId String
+  /// Null means every client plus the organization workspace. Admin only.
+  clientId       String?
+  requestedById  String
+  status         OrganizationExportJobStatus @default(PENDING)
+  attempts       Int                         @default(0)
+  maxAttempts    Int                         @default(5)
+  runAfter       DateTime                    @default(now())
+  lockedAt       DateTime?
+  lockedBy       String?
+  lastError      String?
+  storageKey     String?
+  byteSize       Int?
+  periodStart    DateTime
+  periodEnd      DateTime
+  expiresAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+
+  @@index([organizationId, status, runAfter])
 }
 
 /// Fixed-window counters shared by every API instance. Keys hold hashed subjects only.

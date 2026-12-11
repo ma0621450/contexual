@@ -340,6 +340,7 @@ export class SessionsService {
                 organizationId: true,
                 role: true,
                 suspended: true,
+                activeClientId: true,
               },
             },
           },

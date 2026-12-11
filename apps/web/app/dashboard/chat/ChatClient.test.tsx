@@ -183,6 +183,42 @@ describe('ChatClient model catalog', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('lists only the models allowed for the active client', () => {
+    render(
+      <ChatClient
+        initialConversations={[]}
+        providerConnected
+        connectedProviders={[
+          {
+            provider: 'OPENAI',
+            defaultModel: 'gpt-default',
+            enabledModels: ['gpt-default', 'gpt-configured'],
+          },
+          {
+            provider: 'ANTHROPIC',
+            defaultModel: 'claude-default',
+            enabledModels: ['claude-default'],
+          },
+        ]}
+        defaultModel="gpt-default"
+        clientAllowedModelIds={['gpt-configured']}
+        models={models}
+        initialFiles={[]}
+        isAdmin
+      />,
+    );
+
+    expect(screen.getByRole('combobox', { name: 'Chat model' })).toHaveValue(
+      'gpt-configured',
+    );
+    expect(
+      screen.queryByRole('option', { name: 'Claude' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: 'Default OpenAI' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('renders assistant markdown as formatted content instead of raw syntax', async () => {
     const user = userEvent.setup();
     vi.mocked(apiFetch).mockResolvedValue({

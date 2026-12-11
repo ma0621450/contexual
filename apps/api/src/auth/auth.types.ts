@@ -46,6 +46,7 @@ export type AuthMembership = {
   organizationId: string;
   role: MembershipRole;
   suspended: boolean;
+  activeClientId?: string | null;
 };
 
 export type AuthUser = {

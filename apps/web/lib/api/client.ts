@@ -141,6 +141,48 @@ export async function apiFetchBlob(
   return { ok: true, data: await response.blob() };
 }
 
+export async function downloadCsv(
+  path: string,
+  filename: string,
+): Promise<ApiResult<{ mode: 'downloaded' | 'queued' }>> {
+  let response: Response;
+  try {
+    response = await fetchWithRefresh(path, {
+      method: 'GET',
+      headers: { Accept: 'text/csv, application/json' },
+    });
+  } catch {
+    return {
+      ok: false,
+      error: 'Unable to reach the server. Check your connection and try again.',
+      networkError: true,
+    };
+  }
+
+  if (response.status === 202) {
+    return { ok: true, data: { mode: 'queued' } };
+  }
+
+  if (!response.ok) {
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    return {
+      ok: false,
+      error: getErrorMessage(data),
+      status: response.status,
+      code: typeof data.code === 'string' ? data.code : undefined,
+    };
+  }
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+  return { ok: true, data: { mode: 'downloaded' } };
+}
+
 export type ChatStreamEvent =
   | { type: 'start'; conversationId: string; title: string }
   | { type: 'title'; conversationId: string; title: string }

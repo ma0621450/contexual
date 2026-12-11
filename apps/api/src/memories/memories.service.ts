@@ -10,6 +10,7 @@ import { getActiveMembership } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../database/prisma.service';
 import { getPlanLimits } from '../organizations/plan-limits';
+import { ClientAccessService } from '../clients/client-access.service';
 import { UsersService } from '../users/users.service';
 
 @Injectable()
@@ -18,15 +19,24 @@ export class MemoriesService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     private readonly usersService: UsersService,
+    private readonly clientAccess: ClientAccessService,
   ) {}
 
-  list(organizationId: string, userId: string) {
+  async list(organizationId: string, userId: string) {
+    const context = await this.clientAccess.captureForUser(organizationId, userId);
     return this.prisma.withTenant(organizationId, (tx) =>
       tx.memory.findMany({
-        where: {
-          organizationId,
-          OR: [{ scope: MemoryScope.ORGANIZATION }, { userId }],
-        },
+        where: context.clientId
+          ? {
+              organizationId,
+              scope: MemoryScope.CLIENT,
+              clientId: context.clientId,
+            }
+          : {
+              organizationId,
+              clientId: null,
+              OR: [{ scope: MemoryScope.ORGANIZATION }, { userId }],
+            },
         orderBy: [{ scope: 'asc' }, { updatedAt: 'desc' }],
       }),
     );
@@ -52,19 +62,59 @@ export class MemoriesService {
     return this.usersService.updateMemoryPreferences(userId, input);
   }
 
-  getPromptMemories(organizationId: string, userId: string) {
-    return this.prisma.withTenant(organizationId, (tx) =>
-      tx.memory.findMany({
-        where: {
-          organizationId,
-          enabled: true,
-          OR: [{ scope: MemoryScope.ORGANIZATION }, { userId }],
-        },
-        select: { title: true, content: true, scope: true },
-        orderBy: { updatedAt: 'desc' },
-        take: 50,
-      }),
-    );
+  async getPromptMemories(
+    organizationId: string,
+    userId: string,
+    clientId: string | null = null,
+  ) {
+    const select = { title: true, content: true, scope: true } as const;
+    return this.prisma.withTenant(organizationId, async (tx) => {
+      const [clientMemories, organizationMemories, userMemories] =
+        await Promise.all([
+          clientId
+            ? tx.memory.findMany({
+                where: {
+                  organizationId,
+                  enabled: true,
+                  scope: MemoryScope.CLIENT,
+                  clientId,
+                },
+                select,
+                orderBy: { updatedAt: 'desc' },
+                take: 50,
+              })
+            : Promise.resolve([]),
+          tx.memory.findMany({
+            where: {
+              organizationId,
+              enabled: true,
+              scope: MemoryScope.ORGANIZATION,
+              clientId: null,
+            },
+            select,
+            orderBy: { updatedAt: 'desc' },
+            take: 50,
+          }),
+          clientId
+            ? Promise.resolve([])
+            : tx.memory.findMany({
+                where: {
+                  organizationId,
+                  enabled: true,
+                  scope: MemoryScope.USER,
+                  userId,
+                  clientId: null,
+                },
+                select,
+                orderBy: { updatedAt: 'desc' },
+                take: 50,
+              }),
+        ]);
+      return [...clientMemories, ...organizationMemories, ...userMemories].slice(
+        0,
+        50,
+      );
+    });
   }
 
   async create(
@@ -72,7 +122,13 @@ export class MemoriesService {
     user: AuthUser,
     input: { title: string; content: string; scope: MemoryScope },
   ) {
-    this.assertScopeAllowed(user, input.scope);
+    const context = await this.clientAccess.captureForUser(organizationId, user.id);
+    this.clientAccess.assertWritable(context);
+    const scope = context.clientId ? MemoryScope.CLIENT : input.scope;
+    if (scope === MemoryScope.CLIENT && !context.clientId) {
+      throw new BadRequestException('Client memories require an active client');
+    }
+    this.assertScopeAllowed(user, scope);
 
     const memory = await this.prisma.withTenant(organizationId, async (tx) => {
       const [organization, memoryCount] = await Promise.all([
@@ -93,8 +149,9 @@ export class MemoriesService {
       return tx.memory.create({
         data: {
           organizationId,
-          userId: input.scope === MemoryScope.USER ? user.id : null,
-          scope: input.scope,
+          userId: scope === MemoryScope.USER ? user.id : null,
+          scope,
+          clientId: context.clientId,
           title: input.title,
           content: input.content,
         },
@@ -122,6 +179,8 @@ export class MemoriesService {
       user,
       memoryId,
     );
+    const context = await this.clientAccess.captureForUser(organizationId, user.id);
+    if (memory.clientId) this.clientAccess.assertWritable(context);
 
     const updated = await this.prisma.withTenant(organizationId, (tx) =>
       tx.memory.update({
@@ -146,6 +205,8 @@ export class MemoriesService {
       user,
       memoryId,
     );
+    const context = await this.clientAccess.captureForUser(organizationId, user.id);
+    if (memory.clientId) this.clientAccess.assertWritable(context);
 
     await this.prisma.withTenant(organizationId, (tx) =>
       tx.memory.delete({
@@ -179,6 +240,17 @@ export class MemoriesService {
 
     if (memory.scope === MemoryScope.USER && memory.userId !== user.id) {
       throw new NotFoundException('Memory not found');
+    }
+    if (memory.scope === MemoryScope.CLIENT) {
+      if (!memory.clientId) throw new NotFoundException('Memory not found');
+      const membership = getActiveMembership(user);
+      if (!membership) throw new NotFoundException('Memory not found');
+      await this.clientAccess.requireClient(
+        organizationId,
+        { userId: user.id, orgRole: membership.role },
+        memory.clientId,
+        'view',
+      );
     }
 
     this.assertScopeAllowed(user, memory.scope);

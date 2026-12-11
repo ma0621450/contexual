@@ -26,7 +26,11 @@ describe('MemoriesService tenant isolation', () => {
     getMemoryPreferences: jest.fn(),
     updateMemoryPreferences: jest.fn(),
   };
-  const service = new MemoriesService(prisma, audit, usersService as never);
+  const service = new MemoriesService(prisma, audit, usersService as never, {
+    captureForUser: jest.fn().mockResolvedValue({ clientId: null }),
+    assertWritable: jest.fn(),
+    requireClient: jest.fn(),
+  } as never);
   const user: AuthUser = {
     id: 'user-1',
     email: 'user@example.com',

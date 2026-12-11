@@ -152,8 +152,38 @@ describe('ChatAgentService', () => {
       webSearch: false,
     });
 
-    expect(filesService.searchWorkspaceFiles).toHaveBeenCalled();
+    expect(filesService.searchWorkspaceFiles).toHaveBeenCalledWith(
+      'org-1',
+      'user-1',
+      'billing policy',
+      5,
+      undefined,
+      undefined,
+      null,
+    );
     expect(result.context).toContain('notes.txt');
+  });
+
+  it('passes the active client into workspace file search', async () => {
+    aiProvider.completeWithTools.mockRejectedValue(new Error('no tools'));
+    filesService.searchWorkspaceFiles.mockResolvedValue([]);
+
+    await service.collectContext({
+      ...baseInput,
+      query: 'brand guidelines',
+      webSearch: false,
+      clientId: 'green',
+    });
+
+    expect(filesService.searchWorkspaceFiles).toHaveBeenCalledWith(
+      'org-1',
+      'user-1',
+      'brand guidelines',
+      5,
+      undefined,
+      undefined,
+      'green',
+    );
   });
 
   it('surfaces MCP inventory and ready events when servers are selected', async () => {
