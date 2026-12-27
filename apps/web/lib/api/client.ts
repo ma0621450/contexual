@@ -145,6 +145,24 @@ export type ChatStreamEvent =
       detail?: string;
     }
   | {
+      type: 'approval_required';
+      requestId: string;
+      title: string;
+      summary: string;
+      consequences: string;
+      risk: string;
+      expiresAt: string;
+      provider: string | null;
+      toolName: string;
+    }
+  | {
+      type: 'approval_resolved';
+      requestId: string;
+      status: 'EXECUTED' | 'FAILED' | 'REJECTED' | 'EXPIRED';
+      resultSummary?: string;
+      error?: string;
+    }
+  | {
       type: 'citation';
       id: string;
       title: string;
@@ -427,6 +445,29 @@ export async function deleteChatFolder(id: string) {
 export async function restoreConversation(id: string) {
   return apiFetch<{ ok: true }>(`/chat/conversations/${id}/restore`, {
     method: 'POST',
+  });
+}
+
+export async function appendAssistantFollowUp(
+  conversationId: string,
+  content: string,
+  tone?: 'success' | 'error',
+) {
+  return apiFetch<{
+    id: string;
+    parentId?: string | null;
+    role: 'ASSISTANT';
+    content: string;
+    createdAt: string;
+    metadata?: {
+      feedback?: 'up' | 'down';
+      compareSlot?: number;
+      kind?: string;
+      tone?: 'success' | 'error';
+    };
+  }>(`/chat/conversations/${conversationId}/assistant-follow-up`, {
+    method: 'POST',
+    body: JSON.stringify({ content, tone }),
   });
 }
 

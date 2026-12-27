@@ -95,6 +95,45 @@ describe('parseMessageContent', () => {
     expect(segments[0]?.type).toBe('markdown');
   });
 
+  it('parses mcq JSON with curly quotes and never leaves raw mcq code', () => {
+    const content = [
+      '```mcq',
+      '{',
+      '  "question": "Delete the GitHub repository “MytestGithub” permanently?",',
+      '  "options": ["Yes, delete it permanently", "No, keep it"],',
+      '}',
+      '```',
+    ].join('\n');
+
+    const segments = parseMessageContent(content);
+    expect(segments).toHaveLength(1);
+    expect(segments[0]).toMatchObject({
+      type: 'mcq',
+      data: {
+        question: "Delete the GitHub repository 'MytestGithub' permanently?",
+        options: ['Yes, delete it permanently', 'No, keep it'],
+      },
+    });
+    expect(segments.some((segment) => segment.type === 'markdown')).toBe(
+      false,
+    );
+  });
+
+
+  it('omits broken mcq fences instead of rendering Expand JSON', () => {
+    const segments = parseMessageContent(
+      ['```mcq', '{ "question": "Broken"', '```'].join('\n'),
+    );
+    expect(segments.find((segment) => segment.type === 'mcq')).toBeUndefined();
+    expect(
+      segments.every(
+        (segment) =>
+          segment.type !== 'markdown' || !segment.content.includes('```mcq'),
+      ),
+    ).toBe(true);
+  });
+
+
   it('marks incomplete thinking as streaming', () => {
     const segments = parseMessageContent('<thinking>\nStill working');
     expect(segments).toEqual([

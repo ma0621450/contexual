@@ -74,6 +74,20 @@ export class RegenerateMessageDto {
   model?: string;
 }
 
+export class AssistantFollowUpDto {
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @MinLength(1, { message: 'Follow-up cannot be empty' })
+  @MaxLength(8000)
+  content!: string;
+
+  @IsOptional()
+  @IsIn(['success', 'error'])
+  tone?: 'success' | 'error';
+}
+
 export class UpdateConversationDto {
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>

@@ -1,36 +1,21 @@
-import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
-  IsEnum,
-  IsString,
-  MaxLength,
-  MinLength,
-  ValidateNested,
+  IsIn,
 } from 'class-validator';
-import { ConnectorScope } from '@contexual/database';
+import { ConnectorProvider } from '@contexual/database';
 
-export class ConnectGoogleDriveDto {
-  @IsEnum(ConnectorScope)
-  scope!: ConnectorScope;
-}
+const GOOGLE_PLUGINS = [
+  ConnectorProvider.GOOGLE_DRIVE,
+  ConnectorProvider.GOOGLE_GMAIL,
+  ConnectorProvider.GOOGLE_CALENDAR,
+] as const;
 
-export class ConnectorFolderSelectionDto {
-  @IsString()
-  @MinLength(1)
-  @MaxLength(128)
-  id!: string;
-
-  @IsString()
-  @MinLength(1)
-  @MaxLength(255)
-  name!: string;
-}
-
-export class UpdateConnectorFoldersDto {
+export class ConnectGooglePluginsDto {
   @IsArray()
-  @ArrayMaxSize(50)
-  @ValidateNested({ each: true })
-  @Type(() => ConnectorFolderSelectionDto)
-  folders!: ConnectorFolderSelectionDto[];
+  @ArrayMinSize(1)
+  @ArrayMaxSize(3)
+  @IsIn(GOOGLE_PLUGINS, { each: true })
+  plugins!: Array<(typeof GOOGLE_PLUGINS)[number]>;
 }

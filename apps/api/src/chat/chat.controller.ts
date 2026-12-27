@@ -23,6 +23,7 @@ import type { AuthUser } from '../auth/auth.types';
 import { ActiveOrg } from '../common/decorators/active-org.decorator';
 import { ChatService } from './chat.service';
 import {
+  AssistantFollowUpDto,
   CreateFolderDto,
   EditMessageDto,
   MessageFeedbackDto,
@@ -274,6 +275,23 @@ export class ChatController {
       organizationId,
       user.id,
       conversationId,
+    );
+  }
+
+  @Post('conversations/:id/assistant-follow-up')
+  @HttpCode(200)
+  appendAssistantFollowUp(
+    @ActiveOrg() organizationId: string,
+    @CurrentUser() user: AuthUser,
+    @Param('id') conversationId: string,
+    @Body() dto: AssistantFollowUpDto,
+  ) {
+    return this.chatService.appendAssistantFollowUp(
+      organizationId,
+      user.id,
+      conversationId,
+      dto.content,
+      dto.tone,
     );
   }
 

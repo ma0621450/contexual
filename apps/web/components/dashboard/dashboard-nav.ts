@@ -51,6 +51,12 @@ export const DASHBOARD_NAV: DashboardNavItem[] = [
     group: 'Main',
   },
   {
+    href: '/dashboard/approvals',
+    label: 'Approvals',
+    icon: '/brand/nav/audit.svg',
+    group: 'Main',
+  },
+  {
     href: '/dashboard/usage',
     label: 'Billing',
     icon: '/brand/nav/billing.svg',

@@ -7,10 +7,10 @@ import {
   FileIcon,
   PencilIcon,
   RefreshCwIcon,
-  SparklesIcon,
   ThumbsDownIcon,
   ThumbsUpIcon,
   Trash2Icon,
+  TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
 import type { ChatMessage } from '@/lib/api/server';
@@ -76,6 +76,45 @@ export function MessageRow({
   const fileAttachments = (message.attachments ?? []).filter(
     (file) => !imageAttachments.some((image) => image.id === file.id),
   );
+
+  const isApprovalResult =
+    message.metadata?.kind === 'approval_result' ||
+    message.id.startsWith('approval-result');
+  const approvalTone =
+    message.metadata?.tone ??
+    (/already exists|could not|failed|refused|expired|not connected/i.test(
+      message.content,
+    )
+      ? 'error'
+      : 'success');
+
+  if (isApprovalResult) {
+    const isError = approvalTone === 'error';
+    return (
+      <div
+        className={cn(
+          'rounded-xl border px-4 py-3',
+          isError
+            ? 'border-destructive/25 bg-destructive/10'
+            : 'border-border/80 bg-muted/25',
+        )}
+        role="status"
+      >
+        <div className="flex items-start gap-2.5">
+          <span className="mt-0.5 shrink-0">
+            {isError ? (
+              <TriangleAlertIcon className="size-4 text-destructive" />
+            ) : (
+              <CheckIcon className="size-4 text-foreground" />
+            )}
+          </span>
+          <div className="min-w-0 flex-1 text-sm leading-6">
+            <Markdown content={message.content} />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (isUser) {
     return (
@@ -194,10 +233,7 @@ export function MessageRow({
   const empty = message.content.length === 0;
 
   return (
-    <div className="group/message flex gap-3">
-      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-white/80">
-        <SparklesIcon className="size-4" />
-      </span>
+    <div className="group/message">
       <div className="w-full min-w-0">
         <MessageContent
           content={message.content}

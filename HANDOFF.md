@@ -2,6 +2,10 @@
 
 ## Completed system
 
+- Connector supervision gates Google/GitHub/MCP mutations with durable
+  `ConnectorActionRequest` approvals (high-risk always; low-risk preference).
+  GitHub is a live chat connector via GitHub App user OAuth. See
+  `docs/connector-supervision.md`.
 - Cookie authentication supports access refresh, logout, verification, password
   reset, editable profile, and password change. Password changes increment the
   session version, revoke refresh tokens, clear cookies, and require login.

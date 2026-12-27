@@ -125,7 +125,11 @@ export type McpServersResponse = {
 
 export type ConnectorConnectionStatus = {
   id: string;
-  provider: 'GOOGLE_DRIVE';
+  provider:
+    | 'GOOGLE_DRIVE'
+    | 'GOOGLE_GMAIL'
+    | 'GOOGLE_CALENDAR'
+    | 'GITHUB';
   scope: 'ORGANIZATION' | 'USER';
   status: 'ACTIVE' | 'NEEDS_REAUTH' | 'DISABLED';
   externalAccountEmail: string | null;
@@ -137,11 +141,13 @@ export type ConnectorConnectionStatus = {
   userId: string | null;
   canManage: boolean;
   pendingSync: boolean;
+  mode?: 'live';
 };
 
 export type ConnectorsResponse = {
   providers: string[];
   googleConfigured: boolean;
+  githubConfigured?: boolean;
   connections: ConnectorConnectionStatus[];
 };
 
@@ -178,6 +184,8 @@ export type ChatMessage = {
     compareSlot?: number;
     compareWinner?: boolean;
     compareMerged?: boolean;
+    kind?: string;
+    tone?: 'success' | 'error';
   };
   attachments?: {
     id: string;

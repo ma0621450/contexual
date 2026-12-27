@@ -229,7 +229,9 @@ export function FilesClient({
               {files.map((file) => {
                 const status = STATUS_PRESENTATION[file.processingStatus];
                 const canDelete =
-                  isAdmin || file.uploadedById === currentUserId;
+                  isAdmin ||
+                  file.uploadedById === currentUserId ||
+                  file.ownerUserId === currentUserId;
                 return (
                   <TableRow
                     key={file.id}
@@ -243,8 +245,18 @@ export function FilesClient({
                           width={20}
                           height={20}
                         />
-                        <div className="min-w-0 font-medium text-white">
-                          {file.filename}
+                        <div className="min-w-0">
+                          <div className="font-medium text-white">
+                            {file.filename}
+                          </div>
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {file.sourceConnectionId ? (
+                              <Badge variant="outline">Drive</Badge>
+                            ) : null}
+                            {file.visibility === 'USER' ? (
+                              <Badge variant="secondary">Personal</Badge>
+                            ) : null}
+                          </div>
                         </div>
                       </div>
                       {file.failureMessage ? (

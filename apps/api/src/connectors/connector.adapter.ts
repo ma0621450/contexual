@@ -23,6 +23,9 @@ export type ConnectorRemoteFile = {
   mimeType: string;
   revision?: string | null;
   modifiedTime?: string | null;
+  /** Path-aware display name when nested under selected folders. */
+  pathName?: string | null;
+  parentIds?: string[];
 };
 
 export type ConnectorFetchedFile = {
@@ -34,6 +37,23 @@ export type ConnectorFetchedFile = {
 
 export type ConnectorAuthStart = {
   url: string;
+};
+
+export type ConnectorChange = {
+  externalId: string;
+  removed: boolean;
+  file?: ConnectorRemoteFile | null;
+};
+
+export type ConnectorChangesPage = {
+  changes: ConnectorChange[];
+  newPageToken: string;
+};
+
+export type ListFilesResult = {
+  files: ConnectorRemoteFile[];
+  /** All folder ids visited (roots + nested), used for change filtering. */
+  scopedFolderIds: string[];
 };
 
 export interface ConnectorAdapter {
@@ -56,34 +76,65 @@ export interface ConnectorAdapter {
   listFilesInFolders(
     accessToken: string,
     folderIds: string[],
-  ): Promise<ConnectorRemoteFile[]>;
+    options?: { maxDepth?: number; maxFiles?: number },
+  ): Promise<ListFilesResult>;
+
+  getChangesStartToken?(accessToken: string): Promise<string>;
+
+  listChanges?(
+    accessToken: string,
+    pageToken: string,
+  ): Promise<ConnectorChangesPage>;
 
   fetchFile(
     accessToken: string,
     file: ConnectorRemoteFile,
   ): Promise<ConnectorFetchedFile | null>;
+
+  revokeToken?(token: string): Promise<void>;
 }
 
 export type DriveConnectionConfig = {
   folders: Array<{ id: string; name: string }>;
+  changesPageToken?: string | null;
+  needsFullSync?: boolean;
+  scopedFolderIds?: string[];
+  syncStartedAt?: string | null;
 };
 
 export function parseDriveConfig(config: unknown): DriveConnectionConfig {
   if (!config || typeof config !== 'object') {
     return { folders: [] };
   }
-  const folders = (config as { folders?: unknown }).folders;
-  if (!Array.isArray(folders)) return { folders: [] };
+  const raw = config as {
+    folders?: unknown;
+    changesPageToken?: unknown;
+    needsFullSync?: unknown;
+    scopedFolderIds?: unknown;
+    syncStartedAt?: unknown;
+  };
+  const folders = Array.isArray(raw.folders)
+    ? raw.folders
+        .map((entry) => {
+          if (!entry || typeof entry !== 'object') return null;
+          const id = String((entry as { id?: unknown }).id ?? '').trim();
+          const name = String((entry as { name?: unknown }).name ?? id).trim();
+          if (!id) return null;
+          return { id, name: name.slice(0, 255) };
+        })
+        .filter((entry): entry is { id: string; name: string } => Boolean(entry))
+    : [];
+  const scopedFolderIds = Array.isArray(raw.scopedFolderIds)
+    ? raw.scopedFolderIds.map((id) => String(id)).filter(Boolean)
+    : [];
   return {
-    folders: folders
-      .map((entry) => {
-        if (!entry || typeof entry !== 'object') return null;
-        const id = String((entry as { id?: unknown }).id ?? '').trim();
-        const name = String((entry as { name?: unknown }).name ?? id).trim();
-        if (!id) return null;
-        return { id, name: name.slice(0, 255) };
-      })
-      .filter((entry): entry is { id: string; name: string } => Boolean(entry)),
+    folders,
+    changesPageToken:
+      typeof raw.changesPageToken === 'string' ? raw.changesPageToken : null,
+    needsFullSync: Boolean(raw.needsFullSync),
+    scopedFolderIds,
+    syncStartedAt:
+      typeof raw.syncStartedAt === 'string' ? raw.syncStartedAt : null,
   };
 }
 

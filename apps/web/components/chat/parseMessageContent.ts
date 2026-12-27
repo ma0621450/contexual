@@ -132,59 +132,128 @@ function parseFenceMeta(meta: string): { title?: string; language?: string } {
   return { title: trimmed };
 }
 
+function normalizeMcqJsonText(raw: string): string {
+  const withAsciiQuotes = raw
+    .replace(/^\uFEFF/, '')
+    .replace(/[“”«»]/g, '"')
+    .replace(/[‘’]/g, "'");
+  // Models often nest "Name" inside a JSON string, which breaks JSON.parse.
+  // Soften those tokens to single quotes so the outer string stays valid.
+  const softened = withAsciiQuotes.replace(
+    /([A-Za-z0-9?])\s*"([A-Za-z0-9][A-Za-z0-9._-]{0,80})"\s*([A-Za-z0-9?])/g,
+    "$1 '$2' $3",
+  );
+  return softened.replace(/,\s*([}\]])/g, '$1').trim();
+}
+
+/** Read a JSON string field that may contain unescaped inner quotes. */
+function extractMcqStringField(text: string, field: string): string | null {
+  const marker = new RegExp(`"${field}"\\s*:\\s*"`, 'i');
+  const matched = marker.exec(text);
+  if (!matched || matched.index === undefined) return null;
+  const start = matched.index + matched[0].length;
+  const rest = text.slice(start);
+  const endAt = rest.search(
+    /"\s*,\s*"(?:options|answer|correct|explanation)"|"\s*}/i,
+  );
+  if (endAt < 0) return null;
+  return rest
+    .slice(0, endAt)
+    .replace(/\\"/g, '"')
+    .replace(/\\n/g, '\n')
+    .trim();
+}
+
+function coerceMcqData(parsed: {
+  question?: unknown;
+  options?: unknown;
+  answer?: unknown;
+  correct?: unknown;
+  explanation?: unknown;
+}): McqData | null {
+  if (typeof parsed.question !== 'string' || !parsed.question.trim()) {
+    return null;
+  }
+  if (!Array.isArray(parsed.options) || parsed.options.length < 2) {
+    return null;
+  }
+  const options = parsed.options.map((item) => String(item).trim()).filter(Boolean);
+  if (options.length < 2) return null;
+
+  const answerRaw = parsed.answer ?? parsed.correct;
+  let answer: number | undefined;
+  if (typeof answerRaw === 'number' && Number.isInteger(answerRaw)) {
+    answer = answerRaw;
+  } else if (typeof answerRaw === 'string') {
+    const letter = answerRaw.trim().toUpperCase();
+    if (/^[A-Z]$/.test(letter)) {
+      answer = letter.charCodeAt(0) - 65;
+    } else {
+      const index = options.findIndex(
+        (option) => option.toLowerCase() === answerRaw.trim().toLowerCase(),
+      );
+      if (index >= 0) answer = index;
+    }
+  }
+
+  return {
+    question: parsed.question.trim(),
+    options,
+    answer:
+      answer !== undefined && answer >= 0 && answer < options.length
+        ? answer
+        : undefined,
+    explanation:
+      typeof parsed.explanation === 'string'
+        ? parsed.explanation
+        : undefined,
+  };
+}
+
+/** Recover question + options when models emit broken / curly-quoted JSON. */
+function parseMcqPayloadLoose(raw: string): McqData | null {
+  const text = normalizeMcqJsonText(raw);
+  const question =
+    extractMcqStringField(text, 'question') ??
+    text.match(/"question"\s*:\s*"((?:\\.|[^"\\])*)"/i)?.[1]?.replace(
+      /\\"/g,
+      '"',
+    );
+  const optionsMatch = text.match(/"options"\s*:\s*\[([\s\S]*?)\]/i);
+  if (!question?.trim() || !optionsMatch?.[1]) return null;
+
+  const optionMatches = [
+    ...optionsMatch[1].matchAll(/"((?:\\.|[^"\\])*)"/g),
+  ];
+  const options = optionMatches
+    .map((match) => match[1].replace(/\\"/g, '"').trim())
+    .filter(Boolean);
+  if (options.length < 2) return null;
+
+  return coerceMcqData({ question: question.trim(), options });
+}
+
 function parseMcqPayload(raw: string): McqData | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
+  const normalized = normalizeMcqJsonText(trimmed);
   try {
-    const parsed = JSON.parse(trimmed) as {
+    const parsed = JSON.parse(normalized) as {
       question?: unknown;
       options?: unknown;
       answer?: unknown;
       correct?: unknown;
       explanation?: unknown;
     };
-    if (
-      typeof parsed.question === 'string' &&
-      Array.isArray(parsed.options) &&
-      parsed.options.every((item) => typeof item === 'string') &&
-      parsed.options.length >= 2
-    ) {
-      const answerRaw = parsed.answer ?? parsed.correct;
-      let answer: number | undefined;
-      if (typeof answerRaw === 'number' && Number.isInteger(answerRaw)) {
-        answer = answerRaw;
-      } else if (typeof answerRaw === 'string') {
-        const letter = answerRaw.trim().toUpperCase();
-        if (/^[A-Z]$/.test(letter)) {
-          answer = letter.charCodeAt(0) - 65;
-        } else {
-          const index = parsed.options.findIndex(
-            (option) =>
-              option.toLowerCase() === answerRaw.trim().toLowerCase(),
-          );
-          if (index >= 0) answer = index;
-        }
-      }
-
-      return {
-        question: parsed.question,
-        options: parsed.options,
-        answer:
-          answer !== undefined &&
-          answer >= 0 &&
-          answer < parsed.options.length
-            ? answer
-            : undefined,
-        explanation:
-          typeof parsed.explanation === 'string'
-            ? parsed.explanation
-            : undefined,
-      };
-    }
+    const coerced = coerceMcqData(parsed);
+    if (coerced) return coerced;
   } catch {
-    // Fall through to plain-text format.
+    // Fall through to loose / plain-text formats.
   }
+
+  const loose = parseMcqPayloadLoose(normalized);
+  if (loose) return loose;
 
   const lines = trimmed
     .split('\n')
@@ -462,6 +531,18 @@ export function parseMessageContent(content: string): ContentSegment[] {
         const data = parseMcqPayload(body);
         if (data) {
           finalSegments.push({ type: 'mcq', data });
+        }
+        // Never fall back to a raw ```mcq code block (Expand JSON).
+        // Incomplete/broken payloads are omitted until they parse.
+      } else if (lang === 'json' || lang === 'javascript') {
+        // Models sometimes omit the mcq tag and dump the quiz as JSON.
+        const maybeMcq = parseMcqPayload(body);
+        if (
+          maybeMcq &&
+          /"question"\s*:/i.test(body) &&
+          /"options"\s*:/i.test(body)
+        ) {
+          finalSegments.push({ type: 'mcq', data: maybeMcq });
         } else {
           pushMarkdown(finalSegments, match[0]);
         }

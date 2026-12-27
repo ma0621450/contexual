@@ -16,6 +16,7 @@ import {
 } from '@contexual/database';
 import { AuditService } from '../audit/audit.service';
 import { getUtcMonthStart } from '../common/usage/usage-period';
+import { ConnectorsService } from '../connectors/connectors.service';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../database/prisma.service';
 import { generateInviteEmailProof } from '../onboarding/invite-proof';
@@ -30,6 +31,7 @@ export class MembersService {
     private readonly auditService: AuditService,
     private readonly config: ConfigService,
     private readonly mailService: MailService,
+    private readonly connectors: ConnectorsService,
   ) {}
 
   private webUrl(): string {
@@ -312,6 +314,8 @@ export class MembersService {
     if (membership.role === MembershipRole.ADMIN) {
       await this.assertNotLastAdmin(organizationId, targetUserId);
     }
+
+    await this.connectors.purgeUserConnectorData(organizationId, targetUserId);
 
     await this.prisma.$transaction(async (tx) => {
       await tx.membership.delete({ where: { id: membership.id } });

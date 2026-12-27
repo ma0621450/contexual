@@ -11,6 +11,24 @@ export type ChatStreamEvent =
       detail?: string;
     }
   | {
+      type: 'approval_required';
+      requestId: string;
+      title: string;
+      summary: string;
+      consequences: string;
+      risk: string;
+      expiresAt: string;
+      provider: string | null;
+      toolName: string;
+    }
+  | {
+      type: 'approval_resolved';
+      requestId: string;
+      status: 'EXECUTED' | 'FAILED' | 'REJECTED' | 'EXPIRED';
+      resultSummary?: string;
+      error?: string;
+    }
+  | {
       type: 'citation';
       id: string;
       title: string;

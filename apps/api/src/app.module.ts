@@ -19,6 +19,7 @@ import { PlatformModule } from './platform/platform.module';
 import { ProvidersModule } from './providers/providers.module';
 import { McpModule } from './mcp/mcp.module';
 import { ConnectorsModule } from './connectors/connectors.module';
+import { ConnectorSupervisionModule } from './connector-supervision/connector-supervision.module';
 import { RateLimitModule } from './rate-limit/rate-limit.module';
 import { RetentionModule } from './retention/retention.module';
 import { ImpersonationInterceptor } from './common/interceptors/impersonation.interceptor';
@@ -42,6 +43,7 @@ import { ImpersonationInterceptor } from './common/interceptors/impersonation.in
     ProvidersModule,
     McpModule,
     ConnectorsModule,
+    ConnectorSupervisionModule,
     ChatModule,
     BillingModule,
     PlatformModule,

@@ -21,10 +21,16 @@ export default async function ConnectorsPage() {
   const connectors = await getConnectors();
 
   return (
-    <Suspense fallback={<div className="p-8 text-sm text-muted-foreground">Loading connectors…</div>}>
+    <Suspense
+      fallback={
+        <div className="mx-auto w-full max-w-[1118px] px-4 pt-8 pb-10 text-sm text-[#a1a1aa] sm:px-6">
+          Loading connectors…
+        </div>
+      }
+    >
       <ConnectorsClient
-        isAdmin={user.role === 'ADMIN'}
         googleConfigured={connectors?.googleConfigured ?? false}
+        githubConfigured={connectors?.githubConfigured ?? false}
         connections={connectors?.connections ?? []}
       />
     </Suspense>

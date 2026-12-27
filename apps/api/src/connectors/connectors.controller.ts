@@ -5,7 +5,6 @@ import {
   Get,
   HttpCode,
   Param,
-  Patch,
   Post,
   Query,
   Res,
@@ -18,10 +17,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ActiveOrg } from '../common/decorators/active-org.decorator';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { ConnectorsService } from './connectors.service';
-import {
-  ConnectGoogleDriveDto,
-  UpdateConnectorFoldersDto,
-} from './dto/connectors.dto';
+import { ConnectGooglePluginsDto } from './dto/connectors.dto';
 import { ConnectorOAuthService } from './oauth.service';
 
 @Controller('connectors')
@@ -40,28 +36,90 @@ export class ConnectorsController {
     return this.connectors.list(organizationId, user);
   }
 
-  @Post('google-drive/connect')
+  @Post('google/connect')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @HttpCode(200)
-  connectGoogleDrive(
+  connectGoogle(
     @ActiveOrg() organizationId: string,
     @CurrentUser() user: AuthUser,
-    @Body() dto: ConnectGoogleDriveDto,
+    @Body() dto: ConnectGooglePluginsDto,
   ) {
     return this.connectors.startGoogleConnect(
       organizationId,
       user,
-      dto.scope,
+      dto.plugins,
     );
   }
 
-  /** Google redirects here; no JWT — state carries org/user. */
+  @Get('google/callback')
+  async googleCallback(
+    @Query('code') code: string | undefined,
+    @Query('state') state: string | undefined,
+    @Query('error') error: string | undefined,
+    @Res() res: Response,
+  ) {
+    return this.handleGoogleOAuthRedirect(code, state, error, res);
+  }
+
+  /** Keep old redirect URI working until Google Console is updated. */
   @Get('google-drive/callback')
   async googleDriveCallback(
     @Query('code') code: string | undefined,
     @Query('state') state: string | undefined,
     @Query('error') error: string | undefined,
     @Res() res: Response,
+  ) {
+    return this.handleGoogleOAuthRedirect(code, state, error, res);
+  }
+
+  @Post('github/connect')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @HttpCode(200)
+  connectGithub(
+    @ActiveOrg() organizationId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.connectors.startGithubConnect(organizationId, user);
+  }
+
+  @Get('github/callback')
+  async githubCallback(
+    @Query('code') code: string | undefined,
+    @Query('state') state: string | undefined,
+    @Query('error') error: string | undefined,
+    @Res() res: Response,
+  ) {
+    if (error) {
+      const target = `${this.oauth.getWebConnectorsUrl()}?error=${encodeURIComponent(error)}`;
+      return res.redirect(target);
+    }
+    try {
+      const result = await this.connectors.handleGithubCallback(code, state);
+      return res.redirect(result.redirectTo);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'GitHub OAuth failed';
+      const target = `${this.oauth.getWebConnectorsUrl()}?error=${encodeURIComponent(message)}`;
+      return res.redirect(target);
+    }
+  }
+
+  @Delete(':id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @HttpCode(200)
+  disconnect(
+    @ActiveOrg() organizationId: string,
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ) {
+    return this.connectors.disconnect(organizationId, user, id);
+  }
+
+  private async handleGoogleOAuthRedirect(
+    code: string | undefined,
+    state: string | undefined,
+    error: string | undefined,
+    res: Response,
   ) {
     if (error) {
       const target = `${this.oauth.getWebConnectorsUrl()}?error=${encodeURIComponent(error)}`;
@@ -77,54 +135,5 @@ export class ConnectorsController {
         `${this.oauth.getWebConnectorsUrl()}?error=${encodeURIComponent(message)}`,
       );
     }
-  }
-
-  @Get(':id/folders')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  listFolders(
-    @ActiveOrg() organizationId: string,
-    @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
-  ) {
-    return this.connectors.listFolders(organizationId, user, id);
-  }
-
-  @Patch(':id/folders')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @HttpCode(200)
-  updateFolders(
-    @ActiveOrg() organizationId: string,
-    @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
-    @Body() dto: UpdateConnectorFoldersDto,
-  ) {
-    return this.connectors.updateFolders(
-      organizationId,
-      user,
-      id,
-      dto.folders,
-    );
-  }
-
-  @Post(':id/sync')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @HttpCode(200)
-  sync(
-    @ActiveOrg() organizationId: string,
-    @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
-  ) {
-    return this.connectors.enqueueSync(organizationId, user, id);
-  }
-
-  @Delete(':id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @HttpCode(200)
-  disconnect(
-    @ActiveOrg() organizationId: string,
-    @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
-  ) {
-    return this.connectors.disconnect(organizationId, user, id);
   }
 }

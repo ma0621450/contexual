@@ -1,5 +1,4 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { ConnectorProvider } from '@contexual/database';
 import type {
   ConnectorAdapter,
@@ -7,316 +6,514 @@ import type {
   ConnectorFolder,
   ConnectorOAuthTokens,
   ConnectorRemoteFile,
+  ListFilesResult,
 } from '../connector.adapter';
-
-const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
-const FOLDER_MIME = 'application/vnd.google-apps.folder';
-const SHORTCUT_MIME = 'application/vnd.google-apps.shortcut';
+import { GoogleOAuthClient } from '../google-oauth.client';
 
 const EXPORT_MAP: Record<string, { mimeType: string; extension: string }> = {
   'application/vnd.google-apps.document': {
-    mimeType: 'application/pdf',
-    extension: '.pdf',
+    mimeType: 'text/plain',
+    extension: '.txt',
   },
   'application/vnd.google-apps.presentation': {
-    mimeType: 'application/pdf',
-    extension: '.pdf',
+    mimeType: 'text/plain',
+    extension: '.txt',
   },
   'application/vnd.google-apps.spreadsheet': {
     mimeType: 'text/csv',
     extension: '.csv',
   },
+  'application/vnd.google-apps.drawing': {
+    mimeType: 'image/png',
+    extension: '.png',
+  },
 };
-
-const DOWNLOADABLE_PREFIXES = [
-  'application/pdf',
-  'application/vnd.openxmlformats-officedocument',
-  'text/',
-  'application/json',
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-];
 
 @Injectable()
 export class GoogleDriveAdapter implements ConnectorAdapter {
   readonly provider = ConnectorProvider.GOOGLE_DRIVE;
   private readonly logger = new Logger(GoogleDriveAdapter.name);
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(private readonly google: GoogleOAuthClient) {}
 
   getAuthUrl(input: { state: string; redirectUri: string }) {
-    const clientId = this.requireClientId();
-    const params = new URLSearchParams({
-      client_id: clientId,
-      redirect_uri: input.redirectUri,
-      response_type: 'code',
-      scope: DRIVE_SCOPE,
-      access_type: 'offline',
-      prompt: 'consent',
-      include_granted_scopes: 'true',
-      state: input.state,
+    return this.google.getAuthUrl({
+      ...input,
+      plugins: [ConnectorProvider.GOOGLE_DRIVE],
     });
-    return {
-      url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
-    };
   }
 
-  async exchangeCode(input: {
+  exchangeCode(input: {
     code: string;
     redirectUri: string;
   }): Promise<ConnectorOAuthTokens> {
-    const body = await this.tokenRequest({
-      code: input.code,
-      redirect_uri: input.redirectUri,
-      grant_type: 'authorization_code',
-    });
-    const profile = await this.fetchAbout(body.access_token);
-    return {
-      accessToken: body.access_token,
-      refreshToken: body.refresh_token ?? null,
-      expiresAt: body.expires_in
-        ? new Date(Date.now() + body.expires_in * 1000)
-        : null,
-      externalAccountId: profile?.id ?? null,
-      externalAccountEmail: profile?.emailAddress ?? null,
-    };
+    return this.google.exchangeCode(input);
   }
 
-  async refreshAccessToken(refreshToken: string): Promise<ConnectorOAuthTokens> {
-    const body = await this.tokenRequest({
-      refresh_token: refreshToken,
-      grant_type: 'refresh_token',
-    });
-    return {
-      accessToken: body.access_token,
-      refreshToken: body.refresh_token ?? refreshToken,
-      expiresAt: body.expires_in
-        ? new Date(Date.now() + body.expires_in * 1000)
-        : null,
-    };
+  refreshAccessToken(refreshToken: string): Promise<ConnectorOAuthTokens> {
+    return this.google.refreshAccessToken(refreshToken);
   }
 
-  async listFolders(accessToken: string): Promise<ConnectorFolder[]> {
-    const folders: ConnectorFolder[] = [];
-    let pageToken: string | undefined;
-    do {
-      const params = new URLSearchParams({
-        q: `mimeType='${FOLDER_MIME}' and trashed=false`,
-        fields: 'nextPageToken,files(id,name,parents)',
-        pageSize: '100',
-        spaces: 'drive',
-        supportsAllDrives: 'true',
-        includeItemsFromAllDrives: 'true',
-      });
-      if (pageToken) params.set('pageToken', pageToken);
-      const data = await this.driveGet<{
-        nextPageToken?: string;
-        files?: Array<{ id: string; name: string; parents?: string[] }>;
-      }>(accessToken, `/files?${params.toString()}`);
-      for (const file of data.files ?? []) {
-        folders.push({
-          id: file.id,
-          name: file.name,
-          parentId: file.parents?.[0] ?? null,
-        });
-      }
-      pageToken = data.nextPageToken;
-    } while (pageToken && folders.length < 500);
-    return folders.sort((a, b) => a.name.localeCompare(b.name));
+  revokeToken(token: string): Promise<void> {
+    return this.google.revokeToken(token);
+  }
+
+  /** Sync path retired — live tools only. */
+  async listFolders(_accessToken: string): Promise<ConnectorFolder[]> {
+    return [];
   }
 
   async listFilesInFolders(
-    accessToken: string,
-    folderIds: string[],
-  ): Promise<ConnectorRemoteFile[]> {
-    const results: ConnectorRemoteFile[] = [];
-    const seen = new Set<string>();
-    for (const folderId of folderIds.slice(0, 50)) {
-      let pageToken: string | undefined;
-      do {
-        const params = new URLSearchParams({
-          q: `'${folderId.replace(/'/g, "\\'")}' in parents and trashed=false`,
-          fields:
-            'nextPageToken,files(id,name,mimeType,modifiedTime,md5Checksum,version,headRevisionId)',
-          pageSize: '100',
-          spaces: 'drive',
-          supportsAllDrives: 'true',
-          includeItemsFromAllDrives: 'true',
-        });
-        if (pageToken) params.set('pageToken', pageToken);
-        const data = await this.driveGet<{
-          nextPageToken?: string;
-          files?: Array<{
-            id: string;
-            name: string;
-            mimeType: string;
-            modifiedTime?: string;
-            md5Checksum?: string;
-            version?: string;
-            headRevisionId?: string;
-          }>;
-        }>(accessToken, `/files?${params.toString()}`);
-        for (const file of data.files ?? []) {
-          if (file.mimeType === FOLDER_MIME || file.mimeType === SHORTCUT_MIME) {
-            continue;
-          }
-          if (seen.has(file.id)) continue;
-          seen.add(file.id);
-          results.push({
-            externalId: file.id,
-            name: file.name,
-            mimeType: file.mimeType,
-            revision:
-              file.md5Checksum ||
-              file.headRevisionId ||
-              file.version ||
-              file.modifiedTime ||
-              null,
-            modifiedTime: file.modifiedTime ?? null,
-          });
-        }
-        pageToken = data.nextPageToken;
-      } while (pageToken && results.length < 2000);
-    }
-    return results;
+    _accessToken: string,
+    _folderIds: string[],
+  ): Promise<ListFilesResult> {
+    return { files: [], scopedFolderIds: [] };
   }
 
   async fetchFile(
     accessToken: string,
     file: ConnectorRemoteFile,
   ): Promise<ConnectorFetchedFile | null> {
-    const exportTarget = EXPORT_MAP[file.mimeType];
-    if (exportTarget) {
-      const buffer = await this.driveDownload(
-        accessToken,
-        `/files/${encodeURIComponent(file.externalId)}/export?mimeType=${encodeURIComponent(exportTarget.mimeType)}`,
+    const content = await this.readFileContent(accessToken, file.externalId);
+    if (!content) return null;
+    return {
+      filename: content.name,
+      mimeType: content.mimeType,
+      buffer: Buffer.from(content.text, 'utf8'),
+      revision: content.revision,
+    };
+  }
+
+  async findFilesByName(
+    accessToken: string,
+    name: string,
+    pageSize = 10,
+  ): Promise<
+    Array<{
+      id: string;
+      name: string;
+      mimeType: string;
+      webViewLink?: string;
+      modifiedTime?: string;
+    }>
+  > {
+    const safe = name.replace(/'/g, "\\'").slice(0, 200);
+    const limit = Math.min(pageSize, 25);
+    // Prefer exact title owned by the connected account — avoids deleting a
+    // shared/sample doc with a similar name (common 403 source).
+    const ownedExact = await this.queryDriveFiles(
+      accessToken,
+      `name = '${safe}' and trashed=false and 'me' in owners`,
+      limit,
+    );
+    if (ownedExact.length) return ownedExact;
+
+    const ownedContains = await this.queryDriveFiles(
+      accessToken,
+      `name contains '${safe}' and trashed=false and 'me' in owners`,
+      limit,
+    );
+    if (ownedContains.length) return ownedContains;
+
+    return this.queryDriveFiles(
+      accessToken,
+      `name contains '${safe}' and trashed=false`,
+      limit,
+    );
+  }
+
+  private async queryDriveFiles(
+    accessToken: string,
+    q: string,
+    pageSize: number,
+  ) {
+    const params = new URLSearchParams({
+      q,
+      pageSize: String(pageSize),
+      orderBy: 'modifiedTime desc',
+      fields: 'files(id,name,mimeType,webViewLink,modifiedTime)',
+      spaces: 'drive',
+      corpora: 'user',
+      includeItemsFromAllDrives: 'false',
+      supportsAllDrives: 'false',
+    });
+    const response = await this.google.googleFetch(
+      accessToken,
+      `https://www.googleapis.com/drive/v3/files?${params}`,
+    );
+    if (!response.ok) {
+      throw new Error(`Drive name search failed (${response.status})`);
+    }
+    const json = (await response.json()) as {
+      files?: Array<{
+        id: string;
+        name: string;
+        mimeType: string;
+        webViewLink?: string;
+        modifiedTime?: string;
+      }>;
+    };
+    return json.files ?? [];
+  }
+
+  async searchFiles(
+    accessToken: string,
+    query: string,
+    pageSize = 15,
+  ): Promise<
+    Array<{
+      id: string;
+      name: string;
+      mimeType: string;
+      webViewLink?: string;
+      modifiedTime?: string;
+    }>
+  > {
+    const limit = Math.min(pageSize, 25);
+    const trimmed = query.trim();
+    const browseOnly =
+      !trimmed ||
+      /^(what('?s| is| are)?\s+(in\s+)?(my\s+)?(google\s+)?drive\??|list(\s+my)?(\s+google)?\s*drive|show(\s+me)?(\s+my)?(\s+google)?\s*drive|browse(\s+my)?(\s+google)?\s*drive)$/i.test(
+        trimmed,
       );
+
+    if (!browseOnly) {
+      const safe = trimmed.replace(/'/g, "\\'").slice(0, 200);
+      const params = new URLSearchParams({
+        q: `fullText contains '${safe}' and trashed=false`,
+        pageSize: String(limit),
+        fields:
+          'files(id,name,mimeType,webViewLink,modifiedTime)',
+        spaces: 'drive',
+      });
+      const response = await this.google.googleFetch(
+        accessToken,
+        `https://www.googleapis.com/drive/v3/files?${params}`,
+      );
+      if (!response.ok) {
+        throw new Error(`Drive search failed (${response.status})`);
+      }
+      const json = (await response.json()) as {
+        files?: Array<{
+          id: string;
+          name: string;
+          mimeType: string;
+          webViewLink?: string;
+          modifiedTime?: string;
+        }>;
+      };
+      const hits = json.files ?? [];
+      if (hits.length > 0) return hits;
+    }
+
+    // Browse / empty search → recent files in My Drive (not a fullText query).
+    const listParams = new URLSearchParams({
+      q: "trashed=false and 'me' in owners",
+      pageSize: String(limit),
+      orderBy: 'modifiedTime desc',
+      fields: 'files(id,name,mimeType,webViewLink,modifiedTime)',
+      spaces: 'drive',
+    });
+    const listRes = await this.google.googleFetch(
+      accessToken,
+      `https://www.googleapis.com/drive/v3/files?${listParams}`,
+    );
+    if (!listRes.ok) {
+      throw new Error(`Drive list failed (${listRes.status})`);
+    }
+    const listed = (await listRes.json()) as {
+      files?: Array<{
+        id: string;
+        name: string;
+        mimeType: string;
+        webViewLink?: string;
+        modifiedTime?: string;
+      }>;
+    };
+    return listed.files ?? [];
+  }
+
+  async readFileContent(
+    accessToken: string,
+    fileId: string,
+  ): Promise<{
+    id: string;
+    name: string;
+    mimeType: string;
+    text: string;
+    revision?: string;
+    webViewLink?: string;
+  } | null> {
+    const metaRes = await this.google.googleFetch(
+      accessToken,
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,webViewLink,md5Checksum,headRevisionId,version`,
+    );
+    if (!metaRes.ok) {
+      throw new Error(`Drive get file failed (${metaRes.status})`);
+    }
+    const meta = (await metaRes.json()) as {
+      id: string;
+      name: string;
+      mimeType: string;
+      webViewLink?: string;
+      md5Checksum?: string;
+      headRevisionId?: string;
+      version?: string;
+    };
+    const exportSpec = EXPORT_MAP[meta.mimeType];
+    let bytes: Buffer;
+    let outMime = meta.mimeType;
+    if (exportSpec) {
+      const exportRes = await this.google.googleFetch(
+        accessToken,
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(exportSpec.mimeType)}`,
+      );
+      if (!exportRes.ok) {
+        throw new Error(`Drive export failed (${exportRes.status})`);
+      }
+      bytes = Buffer.from(await exportRes.arrayBuffer());
+      outMime = exportSpec.mimeType;
+    } else {
+      const mediaRes = await this.google.googleFetch(
+        accessToken,
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+      );
+      if (!mediaRes.ok) {
+        throw new Error(`Drive download failed (${mediaRes.status})`);
+      }
+      bytes = Buffer.from(await mediaRes.arrayBuffer());
+    }
+    const text = bytes.toString('utf8').slice(0, 80_000);
+    return {
+      id: meta.id,
+      name: meta.name,
+      mimeType: outMime,
+      text,
+      revision:
+        meta.md5Checksum ||
+        meta.headRevisionId ||
+        meta.version ||
+        undefined,
+      webViewLink: meta.webViewLink,
+    };
+  }
+
+  async createFile(
+    accessToken: string,
+    input: {
+      name: string;
+      mimeType?: string;
+      content?: string;
+      parents?: string[];
+    },
+  ) {
+    const mimeType =
+      input.mimeType ||
+      (input.content
+        ? 'application/vnd.google-apps.document'
+        : 'application/vnd.google-apps.document');
+    const metadata: Record<string, unknown> = {
+      name: input.name,
+      mimeType,
+    };
+    if (input.parents?.length) metadata.parents = input.parents;
+
+    // Native Google Docs cannot be uploaded as multipart text — create then fill.
+    if (mimeType === 'application/vnd.google-apps.document') {
+      const response = await this.google.googleFetch(
+        accessToken,
+        'https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,webViewLink',
+        { method: 'POST', body: JSON.stringify(metadata) },
+      );
+      if (!response.ok) {
+        throw new Error(`Drive create failed (${response.status})`);
+      }
+      const created = (await response.json()) as {
+        id: string;
+        name: string;
+        mimeType: string;
+        webViewLink?: string;
+      };
+      if (input.content?.trim()) {
+        await this.insertGoogleDocText(accessToken, created.id, input.content);
+      }
+      return created;
+    }
+
+    if (mimeType.startsWith('application/vnd.google-apps.') && !input.content) {
+      const response = await this.google.googleFetch(
+        accessToken,
+        'https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,webViewLink',
+        { method: 'POST', body: JSON.stringify(metadata) },
+      );
+      if (!response.ok) {
+        throw new Error(`Drive create failed (${response.status})`);
+      }
+      return response.json();
+    }
+
+    const boundary = `promplex_${Date.now()}`;
+    const body =
+      `--${boundary}\r\n` +
+      `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+      `${JSON.stringify(metadata)}\r\n` +
+      `--${boundary}\r\n` +
+      `Content-Type: ${mimeType}\r\n\r\n` +
+      `${input.content ?? ''}\r\n` +
+      `--${boundary}--`;
+
+    const response = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,webViewLink',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'content-type': `multipart/related; boundary=${boundary}`,
+        },
+        body,
+        signal: AbortSignal.timeout(30_000),
+      },
+    );
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      throw new Error(
+        `Drive create failed (${response.status}): ${text.slice(0, 200)}`,
+      );
+    }
+    return response.json();
+  }
+
+  private async insertGoogleDocText(
+    accessToken: string,
+    documentId: string,
+    content: string,
+  ) {
+    const response = await this.google.googleFetch(
+      accessToken,
+      `https://docs.googleapis.com/v1/documents/${encodeURIComponent(documentId)}:batchUpdate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          requests: [
+            {
+              insertText: {
+                location: { index: 1 },
+                text: content.slice(0, 100_000),
+              },
+            },
+          ],
+        }),
+      },
+    );
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      throw new Error(
+        `Google Doc write failed (${response.status}): ${text.slice(0, 200)}. Enable the Google Docs API in Google Cloud Console if this is a 403.`,
+      );
+    }
+  }
+
+  async updateFile(
+    accessToken: string,
+    fileId: string,
+    input: { name?: string; content?: string; mimeType?: string },
+  ) {
+    const metaRes = await this.google.googleFetch(
+      accessToken,
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,webViewLink`,
+    );
+    if (!metaRes.ok) {
+      throw new Error(`Drive file lookup failed (${metaRes.status})`);
+    }
+    const meta = (await metaRes.json()) as {
+      id: string;
+      name: string;
+      mimeType: string;
+      webViewLink?: string;
+    };
+
+    if (input.name && input.name !== meta.name) {
+      const renameRes = await this.google.googleFetch(
+        accessToken,
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,webViewLink`,
+        { method: 'PATCH', body: JSON.stringify({ name: input.name }) },
+      );
+      if (!renameRes.ok) {
+        throw new Error(`Drive rename failed (${renameRes.status})`);
+      }
+      Object.assign(meta, await renameRes.json());
+    }
+
+    if (input.content === undefined) {
+      return { ...meta, updated: true };
+    }
+
+    // Native Google Docs cannot use media upload — append via Docs API.
+    if (meta.mimeType === 'application/vnd.google-apps.document') {
+      await this.insertGoogleDocText(accessToken, fileId, `\n\n${input.content}`);
       return {
-        filename: ensureExtension(file.name, exportTarget.extension),
-        mimeType: exportTarget.mimeType,
-        buffer,
-        revision: file.revision,
+        id: meta.id,
+        name: meta.name,
+        mimeType: meta.mimeType,
+        webViewLink: meta.webViewLink,
+        updated: true,
       };
     }
 
-    if (!isDownloadableMime(file.mimeType)) {
-      this.logger.debug(`Skipping unsupported Drive mime ${file.mimeType}`);
-      return null;
-    }
-
-    const buffer = await this.driveDownload(
-      accessToken,
-      `/files/${encodeURIComponent(file.externalId)}?alt=media`,
+    const mimeType = input.mimeType || meta.mimeType || 'text/plain';
+    const response = await fetch(
+      `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=media`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'content-type': mimeType,
+        },
+        body: input.content,
+        signal: AbortSignal.timeout(30_000),
+      },
     );
-    return {
-      filename: file.name.slice(0, 255),
-      mimeType: file.mimeType,
-      buffer,
-      revision: file.revision,
-    };
-  }
-
-  private requireClientId() {
-    const clientId = this.config.get<string>('GOOGLE_CLIENT_ID')?.trim();
-    if (!clientId) {
-      throw new Error('GOOGLE_CLIENT_ID is not configured');
+    if (!response.ok) {
+      throw new Error(`Drive content update failed (${response.status})`);
     }
-    return clientId;
+    return response.json();
   }
 
-  private requireClientSecret() {
-    const secret = this.config.get<string>('GOOGLE_CLIENT_SECRET')?.trim();
-    if (!secret) {
-      throw new Error('GOOGLE_CLIENT_SECRET is not configured');
+  async deleteFile(accessToken: string, fileId: string) {
+    // Soft-delete into Trash (Drive UI behavior). Hard DELETE often 403s and
+    // is harsher than users expect from chat.
+    const metaResponse = await this.google.googleFetch(
+      accessToken,
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,ownedByMe,capabilities/canTrash,capabilities/canDelete&supportsAllDrives=true`,
+    );
+    if (metaResponse.ok) {
+      const meta = (await metaResponse.json()) as {
+        id?: string;
+        name?: string;
+        ownedByMe?: boolean;
+        capabilities?: { canTrash?: boolean; canDelete?: boolean };
+      };
+      if (meta.ownedByMe === false && meta.capabilities?.canTrash === false) {
+        throw new Error(
+          `Drive delete failed (403): "${meta.name ?? fileId}" is not owned by the connected account and cannot be trashed. Pick a file you own, or remove it from Shared with me.`,
+        );
+      }
     }
-    return secret;
-  }
 
-  private async tokenRequest(
-    params: Record<string, string>,
-  ): Promise<{
-    access_token: string;
-    refresh_token?: string;
-    expires_in?: number;
-  }> {
-    const body = new URLSearchParams({
-      ...params,
-      client_id: this.requireClientId(),
-      client_secret: this.requireClientSecret(),
-    });
-    const response = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body,
-      signal: AbortSignal.timeout(15_000),
-    });
+    const response = await this.google.googleFetch(
+      accessToken,
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ trashed: true }),
+      },
+    );
     if (!response.ok) {
       const text = await response.text().catch(() => '');
       throw new Error(
-        `Google token exchange failed (${response.status}): ${text.slice(0, 200)}`,
+        `Drive delete failed (${response.status}): ${text.slice(0, 280) || 'could not move file to Trash'}`,
       );
     }
-    return (await response.json()) as {
-      access_token: string;
-      refresh_token?: string;
-      expires_in?: number;
-    };
+    return { id: fileId, deleted: true, trashed: true };
   }
-
-  private async fetchAbout(accessToken: string) {
-    try {
-      const data = await this.driveGet<{
-        user?: { id?: string; emailAddress?: string };
-      }>(accessToken, '/about?fields=user(id,emailAddress)');
-      return data.user ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  private async driveGet<T>(accessToken: string, path: string): Promise<T> {
-    const response = await fetch(`https://www.googleapis.com/drive/v3${path}`, {
-      headers: { authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      throw new Error(
-        `Google Drive API error (${response.status}): ${text.slice(0, 200)}`,
-      );
-    }
-    return (await response.json()) as T;
-  }
-
-  private async driveDownload(
-    accessToken: string,
-    path: string,
-  ): Promise<Buffer> {
-    const response = await fetch(`https://www.googleapis.com/drive/v3${path}`, {
-      headers: { authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      throw new Error(
-        `Google Drive download failed (${response.status}): ${text.slice(0, 200)}`,
-      );
-    }
-    return Buffer.from(await response.arrayBuffer());
-  }
-}
-
-function ensureExtension(name: string, extension: string) {
-  const lower = name.toLowerCase();
-  if (lower.endsWith(extension)) return name.slice(0, 255);
-  const base = name.replace(/\.[^.]+$/, '');
-  return `${base}${extension}`.slice(0, 255);
-}
-
-function isDownloadableMime(mimeType: string) {
-  return DOWNLOADABLE_PREFIXES.some(
-    (prefix) => mimeType === prefix || mimeType.startsWith(prefix),
-  );
 }

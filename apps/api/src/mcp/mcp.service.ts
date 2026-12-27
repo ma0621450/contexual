@@ -450,6 +450,87 @@ export class McpService {
     );
   }
 
+  /**
+   * Re-resolve an MCP agent tool by name after approval (no headers stored
+   * on the action request).
+   */
+  async executeApprovedAgentTool(
+    organizationId: string,
+    agentName: string,
+    args: Record<string, unknown>,
+  ) {
+    const serverIdHint =
+      typeof args.__mcpServerId === 'string' ? args.__mcpServerId : null;
+    const toolNameHint =
+      typeof args.__mcpToolName === 'string' ? args.__mcpToolName : null;
+
+    const servers = await this.prisma.organizationMcpServer.findMany({
+      where: {
+        organizationId,
+        enabled: true,
+        ...(serverIdHint ? { id: serverIdHint } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        url: true,
+        toolsCatalog: true,
+        headersCiphertext: true,
+        headersIv: true,
+        enabledTools: true,
+      },
+    });
+
+    for (const server of servers) {
+      const headers = this.decryptHeaders(server);
+      const discovered = parseToolsCatalog(server.toolsCatalog);
+      for (const tool of discovered) {
+        const name = this.toAgentToolName(server.id, tool.name);
+        if (name !== agentName) continue;
+
+        const cleanArgs = { ...args };
+        delete cleanArgs.__mcpServerId;
+        delete cleanArgs.__mcpToolName;
+        delete cleanArgs.__supervisionBypass;
+
+        return this.executeBoundTool(
+          {
+            agentName: name,
+            serverId: server.id,
+            serverName: server.name,
+            toolName: tool.name,
+            url: server.url,
+            headers,
+          },
+          cleanArgs,
+        );
+      }
+
+      // Fallback: if catalog missing the tool but we have a hint, call by hint.
+      if (toolNameHint && (!serverIdHint || server.id === serverIdHint)) {
+        const cleanArgs = { ...args };
+        delete cleanArgs.__mcpServerId;
+        delete cleanArgs.__mcpToolName;
+        delete cleanArgs.__supervisionBypass;
+        return this.executeBoundTool(
+          {
+            agentName,
+            serverId: server.id,
+            serverName: server.name,
+            toolName: toolNameHint,
+            url: server.url,
+            headers,
+          },
+          cleanArgs,
+        );
+      }
+    }
+
+    throw new BadRequestException(
+      `Could not resolve MCP tool ${agentName} for approved execution`,
+    );
+  }
+
   toAgentToolName(serverId: string, toolName: string): string {
     const safeTool = toolName.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
     return `mcp_${serverId.slice(0, 10)}_${safeTool}`.slice(0, 64);

@@ -28,6 +28,11 @@ const DETAIL_LABELS: Record<string, string> = {
   fileId: 'File ID',
   tokenRotated: 'New share link',
   memoryId: 'Memory ID',
+  requestId: 'Request ID',
+  toolName: 'Tool',
+  risk: 'Risk',
+  lowRiskMode: 'Low-risk mode',
+  repo: 'Repository',
 };
 
 export function getSafeAuditDetails(details: unknown): [string, string][] {

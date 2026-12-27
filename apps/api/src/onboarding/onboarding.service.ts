@@ -29,6 +29,7 @@ import {
 } from './onboarding.utils';
 import { verifyInviteEmailProof } from './invite-proof';
 import { getPlanLimits } from '../organizations/plan-limits';
+import { ConnectorsService } from '../connectors/connectors.service';
 import { MailService } from '../mail/mail.service';
 import { SessionsService } from '../sessions/sessions.service';
 import { UsersService } from '../users/users.service';
@@ -67,6 +68,7 @@ export class OnboardingService {
     private readonly usersService: UsersService,
     private readonly sessionsService: SessionsService,
     private readonly mailService: MailService,
+    private readonly connectors: ConnectorsService,
   ) {}
 
   private async isSlugTaken(slug: string): Promise<boolean> {
@@ -218,6 +220,8 @@ export class OnboardingService {
         );
       }
     }
+
+    await this.connectors.purgeUserConnectorData(organizationId, user.id);
 
     await this.prisma.membership.delete({ where: { id: membership.id } });
     const nextMembership = await this.prisma.membership.findFirst({

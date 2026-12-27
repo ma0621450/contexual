@@ -1,9 +1,10 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -11,11 +12,9 @@ import {
   ConnectorProvider,
   ConnectorScope,
   ConnectorSyncJobStatus,
-  MembershipRole,
   type Prisma,
 } from '@contexual/database';
 import type { AuthUser } from '../auth/auth.types';
-import { getActiveMembership } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
 import { EncryptionService } from '../common/crypto/encryption.service';
 import { PrismaService } from '../database/prisma.service';
@@ -25,8 +24,30 @@ import {
   parseDriveConfig,
   type ConnectorOAuthTokens,
 } from './connector.adapter';
+import {
+  GOOGLE_LIVE_PROVIDERS,
+  GoogleOAuthClient,
+  isGoogleLiveProvider,
+} from './google-oauth.client';
+import {
+  GithubOAuthClient,
+  isGithubProvider,
+} from './github-oauth.client';
 import { ConnectorOAuthService } from './oauth.service';
 import { ConnectorRegistry } from './registry';
+import { GithubAdapter } from './adapters/github.adapter';
+import {
+  fallbackGithubCapabilities,
+  isGithubCapabilitiesFresh,
+  isNotGithubAppInstallationsError,
+  mergeGithubPermissions,
+  oauthCapabilitiesFromScopes,
+  parseGithubCapabilitiesCache,
+  toolsAllowedByPermissions,
+  GITHUB_CAPABILITIES_PROBE_VERSION,
+  type GithubCapabilities,
+} from '../chat/github-capabilities';
+import type { GithubToolName } from '../chat/chat-tools';
 
 export type ConnectorConnectionStatusDto = {
   id: string;
@@ -42,10 +63,13 @@ export type ConnectorConnectionStatusDto = {
   userId: string | null;
   canManage: boolean;
   pendingSync: boolean;
+  mode: 'live';
 };
 
 @Injectable()
 export class ConnectorsService {
+  private readonly logger = new Logger(ConnectorsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly encryption: EncryptionService,
@@ -54,18 +78,20 @@ export class ConnectorsService {
     private readonly audit: AuditService,
     private readonly storage: StorageService,
     private readonly config: ConfigService,
+    private readonly googleOAuth: GoogleOAuthClient,
+    private readonly githubOAuth: GithubOAuthClient,
+    private readonly githubAdapter: GithubAdapter,
   ) {}
 
   async list(organizationId: string, user: AuthUser) {
-    const isAdmin = getActiveMembership(user)?.role === MembershipRole.ADMIN;
+    await this.purgeOrganizationScopedConnections(organizationId);
+
     const connections = await this.prisma.withTenant(organizationId, (tx) =>
       tx.connectorConnection.findMany({
         where: {
           organizationId,
-          OR: [
-            { scope: ConnectorScope.ORGANIZATION },
-            { scope: ConnectorScope.USER, userId: user.id },
-          ],
+          scope: ConnectorScope.USER,
+          userId: user.id,
         },
         include: {
           connectedBy: { select: { name: true } },
@@ -83,7 +109,7 @@ export class ConnectorsService {
             select: { id: true },
           },
         },
-        orderBy: [{ scope: 'asc' }, { connectedAt: 'desc' }],
+        orderBy: { connectedAt: 'desc' },
       }),
     );
 
@@ -93,34 +119,53 @@ export class ConnectorsService {
         this.config.get<string>('GOOGLE_CLIENT_ID')?.trim() &&
           this.config.get<string>('GOOGLE_CLIENT_SECRET')?.trim(),
       ),
+      githubConfigured: this.githubOAuth.isConfigured(),
       connections: connections.map((connection) =>
-        this.toStatus(connection, user.id, isAdmin),
+        this.toStatus(connection, user.id),
       ),
     };
+  }
+
+  /**
+   * Sensitive Google scopes are personal-only. Remove any legacy
+   * organization-scoped connector rows (and their mirrored files).
+   */
+  async purgeOrganizationScopedConnections(organizationId: string) {
+    const orgConnections = await this.prisma.withTenant(organizationId, (tx) =>
+      tx.connectorConnection.findMany({
+        where: {
+          organizationId,
+          scope: ConnectorScope.ORGANIZATION,
+        },
+      }),
+    );
+    for (const connection of orgConnections) {
+      await this.revokeConnectionTokens(connection);
+      await this.deleteConnectionAndFiles(organizationId, connection.id);
+    }
+    return { purged: orgConnections.length };
   }
 
   async startGoogleConnect(
     organizationId: string,
     user: AuthUser,
-    scope: ConnectorScope,
+    plugins: ConnectorProvider[] = [ConnectorProvider.GOOGLE_DRIVE],
   ) {
     this.oauth.assertGoogleConfigured();
-    const isAdmin = getActiveMembership(user)?.role === MembershipRole.ADMIN;
-    if (scope === ConnectorScope.ORGANIZATION && !isAdmin) {
-      throw new ForbiddenException(
-        'Only organization admins can connect shared Google Drive',
-      );
-    }
 
-    const adapter = this.registry.get(ConnectorProvider.GOOGLE_DRIVE);
+    const normalized = this.oauth.normalizePlugins(plugins);
     const state = this.oauth.signState({
       organizationId,
       userId: user.id,
-      provider: ConnectorProvider.GOOGLE_DRIVE,
-      scope,
+      plugins: normalized,
+      scope: ConnectorScope.USER,
     });
     const redirectUri = this.oauth.getRedirectUri();
-    const { url } = adapter.getAuthUrl({ state, redirectUri });
+    const { url } = this.googleOAuth.getAuthUrl({
+      state,
+      redirectUri,
+      plugins: normalized,
+    });
     return { url };
   }
 
@@ -130,41 +175,297 @@ export class ConnectorsService {
     }
     this.oauth.assertGoogleConfigured();
     const state = this.oauth.verifyState(stateRaw);
-    if (state.provider !== ConnectorProvider.GOOGLE_DRIVE) {
+    const plugins = state.plugins.filter(isGoogleLiveProvider);
+    if (plugins.length === 0) {
       throw new BadRequestException('Unexpected connector provider');
     }
 
-    const adapter = this.registry.get(ConnectorProvider.GOOGLE_DRIVE);
-    const tokens = await adapter.exchangeCode({
+    // Force personal connections even if an old OAuth state carried ORGANIZATION.
+    const scope = ConnectorScope.USER;
+    const tokens = await this.googleOAuth.exchangeCode({
       code,
       redirectUri: this.oauth.getRedirectUri(),
     });
-    if (!tokens.refreshToken) {
-      // Still allow connect if Google omitted refresh (already granted); mark needs reauth if refresh missing on new connect
-    }
 
-    const ownerUserId = assertScopeUserId(state.scope, state.userId);
-    await this.upsertConnection({
-      organizationId: state.organizationId,
-      userId: ownerUserId,
-      connectedById: state.userId,
-      provider: ConnectorProvider.GOOGLE_DRIVE,
-      scope: state.scope,
-      tokens,
-    });
+    const ownerUserId = assertScopeUserId(scope, state.userId);
+    for (const provider of plugins) {
+      await this.upsertConnection({
+        organizationId: state.organizationId,
+        userId: ownerUserId,
+        connectedById: state.userId,
+        provider,
+        scope,
+        tokens,
+      });
+    }
 
     await this.audit.record({
       organizationId: state.organizationId,
       actorId: state.userId,
       action: 'connector.connected',
       details: {
-        provider: ConnectorProvider.GOOGLE_DRIVE,
-        scope: state.scope,
+        providers: plugins,
+        scope,
       },
     });
 
+    const connected = plugins
+      .map((p) => p.toLowerCase().replace('google_', ''))
+      .join(',');
     return {
-      redirectTo: `${this.oauth.getWebConnectorsUrl()}?connected=google-drive&scope=${state.scope.toLowerCase()}`,
+      redirectTo: `${this.oauth.getWebConnectorsUrl()}?connected=${encodeURIComponent(connected)}`,
+    };
+  }
+
+  /** Resolve the caller's personal ACTIVE Google plugin connection for chat tools. */
+  async resolvePluginConnection(
+    organizationId: string,
+    userId: string,
+    provider: ConnectorProvider,
+  ) {
+    return this.prisma.withTenant(organizationId, (tx) =>
+      tx.connectorConnection.findFirst({
+        where: {
+          organizationId,
+          provider,
+          status: ConnectorConnectionStatus.ACTIVE,
+          scope: ConnectorScope.USER,
+          userId,
+        },
+        orderBy: { connectedAt: 'desc' },
+      }),
+    );
+  }
+
+  async listActiveGooglePlugins(organizationId: string, userId: string) {
+    return this.listActiveLivePlugins(organizationId, userId);
+  }
+
+  /**
+   * Live GitHub App permissions for the caller's personal connection.
+   * Cached on ConnectorConnection.config for one hour; refreshed on connect.
+   */
+  async getGithubCapabilities(
+    organizationId: string,
+    userId: string,
+  ): Promise<(GithubCapabilities & { allowedTools: GithubToolName[] }) | null> {
+    const connection = await this.resolvePluginConnection(
+      organizationId,
+      userId,
+      ConnectorProvider.GITHUB,
+    );
+    if (!connection) return null;
+
+    const cached = parseGithubCapabilitiesCache(connection.config);
+    if (cached && isGithubCapabilitiesFresh(cached)) {
+      return {
+        ...cached,
+        allowedTools: [...toolsAllowedByPermissions(cached)],
+      };
+    }
+
+    try {
+      const refreshed = await this.refreshGithubCapabilities(
+        organizationId,
+        userId,
+      );
+      return refreshed;
+    } catch (error) {
+      this.logger.warn(
+        `GitHub capabilities fetch failed. ${
+          error instanceof Error ? error.message : 'unknown'
+        }`,
+      );
+      try {
+        const connection = await this.resolvePluginConnection(
+          organizationId,
+          userId,
+          ConnectorProvider.GITHUB,
+        );
+        if (connection) {
+          const token = await this.getValidAccessToken(connection);
+          const scopes = await this.githubAdapter.getOAuthScopes(token);
+          const oauth = oauthCapabilitiesFromScopes(scopes);
+          return {
+            ...oauth,
+            allowedTools: [...toolsAllowedByPermissions(oauth)],
+          };
+        }
+      } catch (scopeError) {
+        this.logger.warn(
+          `GitHub OAuth scope probe failed; using read-only fallback. ${
+            scopeError instanceof Error ? scopeError.message : 'unknown'
+          }`,
+        );
+      }
+      const fallback = fallbackGithubCapabilities();
+      return {
+        ...fallback,
+        allowedTools: [...toolsAllowedByPermissions(fallback)],
+      };
+    }
+  }
+
+  async refreshGithubCapabilities(
+    organizationId: string,
+    userId: string,
+  ): Promise<GithubCapabilities & { allowedTools: GithubToolName[] }> {
+    const connection = await this.resolvePluginConnection(
+      organizationId,
+      userId,
+      ConnectorProvider.GITHUB,
+    );
+    if (!connection) {
+      const fallback = fallbackGithubCapabilities();
+      return {
+        ...fallback,
+        allowedTools: [...toolsAllowedByPermissions(fallback)],
+      };
+    }
+
+    const accessToken = await this.getValidAccessToken(connection);
+    let capabilities: GithubCapabilities;
+    try {
+      const installations =
+        await this.githubAdapter.listUserInstallations(accessToken);
+      capabilities =
+        installations.length === 0
+          ? fallbackGithubCapabilities()
+          : {
+              fetchedAt: new Date().toISOString(),
+              permissions: mergeGithubPermissions(installations),
+              installationIds: installations.map((row) => row.id),
+              source: 'live',
+              probeVersion: GITHUB_CAPABILITIES_PROBE_VERSION,
+            };
+    } catch (error) {
+      if (!isNotGithubAppInstallationsError(error)) throw error;
+      this.logger.warn(
+        'GitHub token is not a GitHub App user token; mapping classic OAuth scopes instead of locking writes.',
+      );
+      const scopes = await this.githubAdapter.getOAuthScopes(accessToken);
+      this.logger.warn(
+        `GitHub OAuth scopes for capability map: ${scopes.join(', ') || '(none)'}`,
+      );
+      capabilities = oauthCapabilitiesFromScopes(scopes);
+    }
+
+    const previous =
+      connection.config &&
+      typeof connection.config === 'object' &&
+      !Array.isArray(connection.config)
+        ? (connection.config as Record<string, unknown>)
+        : { mode: 'live' };
+
+    await this.prisma.withTenant(organizationId, (tx) =>
+      tx.connectorConnection.update({
+        where: { id: connection.id },
+        data: {
+          config: {
+            ...previous,
+            githubCapabilities: capabilities,
+          } as Prisma.InputJsonValue,
+          updatedAt: new Date(),
+        },
+      }),
+    );
+
+    if (capabilities.source === 'fallback') {
+      this.logger.warn(
+        'GitHub App returned no installations for the connected user; using read-only tool fallback.',
+      );
+    }
+
+    return {
+      ...capabilities,
+      allowedTools: [...toolsAllowedByPermissions(capabilities)],
+    };
+  }
+
+  /** Active user-scoped live connectors (Google plugins + GitHub). */
+  async listActiveLivePlugins(organizationId: string, userId: string) {
+    const rows = await this.prisma.withTenant(organizationId, (tx) =>
+      tx.connectorConnection.findMany({
+        where: {
+          organizationId,
+          status: ConnectorConnectionStatus.ACTIVE,
+          provider: {
+            in: [...GOOGLE_LIVE_PROVIDERS, ConnectorProvider.GITHUB],
+          },
+          scope: ConnectorScope.USER,
+          userId,
+        },
+        select: { provider: true },
+      }),
+    );
+    return [...new Set(rows.map((row) => row.provider))];
+  }
+
+  async startGithubConnect(organizationId: string, user: AuthUser) {
+    if (!this.githubOAuth.isConfigured()) {
+      throw new ServiceUnavailableException(
+        'GitHub connector is not configured on this server',
+      );
+    }
+    const state = this.oauth.signGithubState({
+      organizationId,
+      userId: user.id,
+      scope: ConnectorScope.USER,
+    });
+    const redirectUri = this.githubOAuth.getRedirectUri();
+    const { url } = this.githubOAuth.getAuthUrl({ state, redirectUri });
+    return { url };
+  }
+
+  async handleGithubCallback(
+    code: string | undefined,
+    stateRaw: string | undefined,
+  ) {
+    if (!code || !stateRaw) {
+      throw new BadRequestException('Missing OAuth code or state');
+    }
+    if (!this.githubOAuth.isConfigured()) {
+      throw new BadRequestException(
+        'GitHub connector is not configured on this server',
+      );
+    }
+    const state = this.oauth.verifyGithubState(stateRaw);
+    const scope = ConnectorScope.USER;
+    const tokens = await this.githubOAuth.exchangeCode({
+      code,
+      redirectUri: this.githubOAuth.getRedirectUri(),
+    });
+    const ownerUserId = assertScopeUserId(scope, state.userId);
+    await this.upsertConnection({
+      organizationId: state.organizationId,
+      userId: ownerUserId,
+      connectedById: state.userId,
+      provider: ConnectorProvider.GITHUB,
+      scope,
+      tokens,
+    });
+    try {
+      if (ownerUserId) {
+        await this.refreshGithubCapabilities(state.organizationId, ownerUserId);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `GitHub capabilities refresh after connect failed: ${
+          error instanceof Error ? error.message : 'unknown'
+        }`,
+      );
+    }
+    await this.audit.record({
+      organizationId: state.organizationId,
+      actorId: state.userId,
+      action: 'connector.connected',
+      details: {
+        providers: [ConnectorProvider.GITHUB],
+        scope,
+      },
+    });
+    return {
+      redirectTo: `${this.oauth.getWebConnectorsUrl()}?connected=github`,
     };
   }
 
@@ -190,12 +491,20 @@ export class ConnectorsService {
       user,
       connectionId,
     );
-    const config = { folders: folders.slice(0, 50) };
+    const previous = parseDriveConfig(connection.config);
+    const config = {
+      folders: folders.slice(0, 50),
+      needsFullSync: true,
+      changesPageToken: null,
+      scopedFolderIds: [] as string[],
+      syncStartedAt: previous.syncStartedAt ?? null,
+    };
     await this.prisma.withTenant(organizationId, (tx) =>
       tx.connectorConnection.update({
         where: { id: connection.id },
         data: {
           config,
+          syncCursor: '0',
           lastError: null,
           updatedAt: new Date(),
         },
@@ -213,7 +522,7 @@ export class ConnectorsService {
     return this.getStatus(organizationId, user, connection.id);
   }
 
-  async enqueueSync(
+  async getPickerSession(
     organizationId: string,
     user: AuthUser,
     connectionId: string,
@@ -223,54 +532,49 @@ export class ConnectorsService {
       user,
       connectionId,
     );
-    const folders = parseDriveConfig(connection.config).folders;
-    if (folders.length === 0) {
-      throw new BadRequestException(
-        'Select at least one Drive folder before syncing',
-      );
-    }
-    if (connection.status === ConnectorConnectionStatus.NEEDS_REAUTH) {
-      throw new ConflictException(
-        'Reconnect Google Drive before syncing this connection',
-      );
-    }
+    const accessToken = await this.getValidAccessToken(connection);
+    const clientId = this.config.get<string>('GOOGLE_CLIENT_ID')?.trim() ?? '';
+    const apiKey =
+      this.config.get<string>('GOOGLE_API_KEY')?.trim() ||
+      this.config.get<string>('NEXT_PUBLIC_GOOGLE_API_KEY')?.trim() ||
+      '';
+    return {
+      accessToken,
+      clientId,
+      developerKey: apiKey,
+      appId: clientId.split('-')[0] ?? '',
+    };
+  }
 
-    const existing = await this.prisma.withTenant(organizationId, (tx) =>
-      tx.connectorSyncJob.findFirst({
+  /**
+   * Legacy folder sync scheduler — disabled.
+   * Google plugins are live chat tools; nothing is mirrored into the file library.
+   */
+  async enqueueScheduledSyncs(): Promise<number> {
+    return 0;
+  }
+
+  async purgeUserConnectorData(organizationId: string, userId: string) {
+    const connections = await this.prisma.withTenant(organizationId, (tx) =>
+      tx.connectorConnection.findMany({
         where: {
-          connectionId: connection.id,
-          status: {
-            in: [
-              ConnectorSyncJobStatus.PENDING,
-              ConnectorSyncJobStatus.PROCESSING,
-              ConnectorSyncJobStatus.RETRY,
-            ],
-          },
-        },
-        select: { id: true },
-      }),
-    );
-    if (existing) {
-      return { ok: true, jobId: existing.id, alreadyQueued: true };
-    }
-
-    const job = await this.prisma.withTenant(organizationId, (tx) =>
-      tx.connectorSyncJob.create({
-        data: {
-          connectionId: connection.id,
           organizationId,
-          status: ConnectorSyncJobStatus.PENDING,
+          scope: ConnectorScope.USER,
+          userId,
         },
-        select: { id: true },
       }),
     );
-    await this.audit.record({
-      organizationId,
-      actorId: user.id,
-      action: 'connector.sync_enqueued',
-      details: { connectionId: connection.id, jobId: job.id },
-    });
-    return { ok: true, jobId: job.id, alreadyQueued: false };
+    for (const connection of connections) {
+      await this.revokeConnectionTokens(connection);
+      await this.deleteConnectionAndFiles(organizationId, connection.id);
+    }
+    return { purged: connections.length };
+  }
+
+  async enqueueSync() {
+    throw new BadRequestException(
+      'Folder sync is retired. Google plugins work live in chat — reconnect Drive, Gmail, or Calendar if needed.',
+    );
   }
 
   async disconnect(
@@ -284,11 +588,88 @@ export class ConnectorsService {
       connectionId,
     );
 
+    await this.revokeConnectionTokens(connection);
+    await this.deleteConnectionAndFiles(organizationId, connection.id);
+
+    await this.audit.record({
+      organizationId,
+      actorId: user.id,
+      action: 'connector.disconnected',
+      details: {
+        connectionId: connection.id,
+        provider: connection.provider,
+        scope: connection.scope,
+      },
+    });
+    return { ok: true };
+  }
+
+  /** Remove StoredFiles linked to stale ConnectorItems (delete sync). */
+  async pruneStaleItems(
+    organizationId: string,
+    connectionId: string,
+    seenBefore: Date,
+  ) {
+    const stale = await this.prisma.withTenant(organizationId, (tx) =>
+      tx.connectorItem.findMany({
+        where: {
+          connectionId,
+          organizationId,
+          lastSeenAt: { lt: seenBefore },
+        },
+        select: { id: true, storedFileId: true },
+      }),
+    );
+    if (stale.length === 0) return { removed: 0 };
+
+    const fileIds = stale
+      .map((item) => item.storedFileId)
+      .filter((id): id is string => Boolean(id));
+
+    const removedKeys = await this.prisma.withTenant(
+      organizationId,
+      async (tx) => {
+        const files = fileIds.length
+          ? await tx.storedFile.findMany({
+              where: { id: { in: fileIds }, organizationId },
+              select: { id: true, sizeBytes: true, storageKey: true },
+            })
+          : [];
+        if (files.length) {
+          const bytes = files.reduce(
+            (sum, file) => sum + BigInt(file.sizeBytes),
+            0n,
+          );
+          await tx.storedFile.deleteMany({
+            where: { id: { in: files.map((file) => file.id) } },
+          });
+          await tx.$executeRaw`
+            UPDATE "Organization"
+            SET "storageBytesUsed" = GREATEST(0, "storageBytesUsed" - ${bytes}),
+                "storedFileCount" = GREATEST(0, "storedFileCount" - ${files.length})
+            WHERE "id" = ${organizationId}
+          `;
+        }
+        await tx.connectorItem.deleteMany({
+          where: { id: { in: stale.map((item) => item.id) } },
+        });
+        return files.map((file) => file.storageKey);
+      },
+    );
+    await Promise.all(
+      removedKeys.map((key) =>
+        this.storage.remove(key).catch(() => undefined),
+      ),
+    );
+    return { removed: stale.length };
+  }
+
+  async deleteConnectionAndFiles(organizationId: string, connectionId: string) {
     const removedKeys = await this.prisma.withTenant(
       organizationId,
       async (tx) => {
         const files = await tx.storedFile.findMany({
-          where: { sourceConnectionId: connection.id, organizationId },
+          where: { sourceConnectionId: connectionId, organizationId },
           select: { id: true, sizeBytes: true, storageKey: true },
         });
         if (files.length) {
@@ -306,7 +687,7 @@ export class ConnectorsService {
             WHERE "id" = ${organizationId}
           `;
         }
-        await tx.connectorConnection.delete({ where: { id: connection.id } });
+        await tx.connectorConnection.delete({ where: { id: connectionId } });
         return files.map((file) => file.storageKey);
       },
     );
@@ -315,44 +696,66 @@ export class ConnectorsService {
         this.storage.remove(key).catch(() => undefined),
       ),
     );
-
-    await this.audit.record({
-      organizationId,
-      actorId: user.id,
-      action: 'connector.disconnected',
-      details: {
-        connectionId: connection.id,
-        provider: connection.provider,
-        scope: connection.scope,
-      },
-    });
-    return { ok: true };
   }
 
-  async getValidAccessToken(connection: {
-    id: string;
-    organizationId: string;
+  async revokeConnectionTokens(connection: {
     provider: ConnectorProvider;
     accessTokenCiphertext: string;
     accessTokenIv: string;
     refreshTokenCiphertext: string | null;
     refreshTokenIv: string | null;
-    tokenExpiresAt: Date | null;
   }) {
+    const adapter = this.registry.get(connection.provider);
+    if (!adapter.revokeToken) return;
+    try {
+      if (connection.refreshTokenCiphertext && connection.refreshTokenIv) {
+        const refresh = this.encryption.decrypt({
+          ciphertext: connection.refreshTokenCiphertext,
+          iv: connection.refreshTokenIv,
+        });
+        await adapter.revokeToken(refresh);
+      }
+      const access = this.encryption.decrypt({
+        ciphertext: connection.accessTokenCiphertext,
+        iv: connection.accessTokenIv,
+      });
+      await adapter.revokeToken(access);
+    } catch {
+      // Best-effort revoke; local cleanup still proceeds.
+    }
+  }
+
+  async getValidAccessToken(
+    connection: {
+      id: string;
+      organizationId: string;
+      userId?: string | null;
+      provider: ConnectorProvider;
+      accessTokenCiphertext: string;
+      accessTokenIv: string;
+      refreshTokenCiphertext: string | null;
+      refreshTokenIv: string | null;
+      tokenExpiresAt: Date | null;
+    },
+    options?: { forceRefresh?: boolean },
+  ) {
     const accessToken = this.encryption.decrypt({
       ciphertext: connection.accessTokenCiphertext,
       iv: connection.accessTokenIv,
     });
+    // GitHub classic user tokens may omit expiry; treat those as valid until 401.
+    // Google (and GitHub App expiring tokens) without expiry are treated as stale.
+    const missingExpiryIsStale = !isGithubProvider(connection.provider);
     const expiresSoon =
-      connection.tokenExpiresAt &&
-      connection.tokenExpiresAt.getTime() < Date.now() + 60_000;
+      options?.forceRefresh === true ||
+      (connection.tokenExpiresAt
+        ? connection.tokenExpiresAt.getTime() < Date.now() + 60_000
+        : missingExpiryIsStale);
     if (!expiresSoon) return accessToken;
 
     if (!connection.refreshTokenCiphertext || !connection.refreshTokenIv) {
       await this.markNeedsReauth(connection.organizationId, connection.id);
-      throw new ConflictException(
-        'Google Drive session expired. Reconnect the connector.',
-      );
+      throw new ConflictException(this.reauthMessage(connection.provider));
     }
 
     const refreshToken = this.encryption.decrypt({
@@ -362,22 +765,54 @@ export class ConnectorsService {
     try {
       const adapter = this.registry.get(connection.provider);
       const refreshed = await adapter.refreshAccessToken(refreshToken);
-      await this.persistTokens(
-        connection.organizationId,
-        connection.id,
-        refreshed,
-      );
+      // Multi-plugin connect stores the same OAuth grant on Drive/Gmail/Calendar
+      // rows — keep sibling tokens in sync so one refresh doesn't leave others stale.
+      if (connection.userId && isGoogleLiveProvider(connection.provider)) {
+        await this.persistTokensForGoogleUser(
+          connection.organizationId,
+          connection.userId,
+          refreshed,
+        );
+      } else {
+        await this.persistTokens(
+          connection.organizationId,
+          connection.id,
+          refreshed,
+        );
+      }
       return refreshed.accessToken;
     } catch (error) {
-      await this.markNeedsReauth(
-        connection.organizationId,
-        connection.id,
-        error instanceof Error ? error.message : 'Token refresh failed',
-      );
-      throw new ConflictException(
-        'Google Drive session expired. Reconnect the connector.',
-      );
+      const detail =
+        error instanceof Error ? error.message : 'Token refresh failed';
+      if (connection.userId && isGoogleLiveProvider(connection.provider)) {
+        await this.markGoogleUserNeedsReauth(
+          connection.organizationId,
+          connection.userId,
+          detail,
+        );
+      } else {
+        await this.markNeedsReauth(
+          connection.organizationId,
+          connection.id,
+          detail,
+        );
+      }
+      throw new ConflictException(this.reauthMessage(connection.provider));
     }
+  }
+
+  private reauthMessage(provider: ConnectorProvider) {
+    const label =
+      provider === ConnectorProvider.GOOGLE_GMAIL
+        ? 'Gmail'
+        : provider === ConnectorProvider.GOOGLE_CALENDAR
+          ? 'Google Calendar'
+          : provider === ConnectorProvider.GOOGLE_DRIVE
+            ? 'Google Drive'
+            : provider === ConnectorProvider.GITHUB
+              ? 'GitHub'
+              : 'Google';
+    return `${label} session expired. Open Connectors and reconnect ${label}.`;
   }
 
   private async upsertConnection(input: {
@@ -396,30 +831,26 @@ export class ConnectorsService {
       ? this.encryption.encrypt(input.tokens.refreshToken)
       : null;
 
+    if (!input.userId) {
+      throw new BadRequestException('Connectors require a personal user owner');
+    }
+
     await this.prisma.withTenant(input.organizationId, async (tx) => {
-      const existing =
-        input.scope === ConnectorScope.ORGANIZATION
-          ? await tx.connectorConnection.findFirst({
-              where: {
-                organizationId: input.organizationId,
-                provider: input.provider,
-                scope: ConnectorScope.ORGANIZATION,
-              },
-            })
-          : await tx.connectorConnection.findFirst({
-              where: {
-                organizationId: input.organizationId,
-                provider: input.provider,
-                scope: ConnectorScope.USER,
-                userId: input.userId!,
-              },
-            });
+      const existing = await tx.connectorConnection.findFirst({
+        where: {
+          organizationId: input.organizationId,
+          provider: input.provider,
+          scope: ConnectorScope.USER,
+          userId: input.userId!,
+        },
+      });
 
       const data = {
         status: ConnectorConnectionStatus.ACTIVE,
         accessTokenCiphertext: access.ciphertext,
         accessTokenIv: access.iv,
-        refreshTokenCiphertext: refresh?.ciphertext ?? existing?.refreshTokenCiphertext ?? null,
+        refreshTokenCiphertext:
+          refresh?.ciphertext ?? existing?.refreshTokenCiphertext ?? null,
         refreshTokenIv: refresh?.iv ?? existing?.refreshTokenIv ?? null,
         tokenExpiresAt: input.tokens.expiresAt ?? null,
         externalAccountId: input.tokens.externalAccountId ?? null,
@@ -443,8 +874,8 @@ export class ConnectorsService {
           organizationId: input.organizationId,
           userId: input.userId,
           provider: input.provider,
-          scope: input.scope,
-          config: { folders: [] },
+          scope: ConnectorScope.USER,
+          config: { mode: 'live' },
           ...data,
         },
       });
@@ -456,29 +887,53 @@ export class ConnectorsService {
     connectionId: string,
     tokens: ConnectorOAuthTokens,
   ) {
+    const data = this.tokenUpdateData(tokens);
+    await this.prisma.withTenant(organizationId, (tx) =>
+      tx.connectorConnection.update({
+        where: { id: connectionId },
+        data,
+      }),
+    );
+  }
+
+  private async persistTokensForGoogleUser(
+    organizationId: string,
+    userId: string,
+    tokens: ConnectorOAuthTokens,
+  ) {
+    const data = this.tokenUpdateData(tokens);
+    await this.prisma.withTenant(organizationId, (tx) =>
+      tx.connectorConnection.updateMany({
+        where: {
+          organizationId,
+          userId,
+          scope: ConnectorScope.USER,
+          provider: { in: [...GOOGLE_LIVE_PROVIDERS] },
+        },
+        data,
+      }),
+    );
+  }
+
+  private tokenUpdateData(tokens: ConnectorOAuthTokens) {
     const access = this.encryption.encrypt(tokens.accessToken);
     const refresh = tokens.refreshToken
       ? this.encryption.encrypt(tokens.refreshToken)
       : null;
-    await this.prisma.withTenant(organizationId, (tx) =>
-      tx.connectorConnection.update({
-        where: { id: connectionId },
-        data: {
-          accessTokenCiphertext: access.ciphertext,
-          accessTokenIv: access.iv,
-          ...(refresh
-            ? {
-                refreshTokenCiphertext: refresh.ciphertext,
-                refreshTokenIv: refresh.iv,
-              }
-            : {}),
-          tokenExpiresAt: tokens.expiresAt ?? null,
-          status: ConnectorConnectionStatus.ACTIVE,
-          lastError: null,
-          updatedAt: new Date(),
-        },
-      }),
-    );
+    return {
+      accessTokenCiphertext: access.ciphertext,
+      accessTokenIv: access.iv,
+      ...(refresh
+        ? {
+            refreshTokenCiphertext: refresh.ciphertext,
+            refreshTokenIv: refresh.iv,
+          }
+        : {}),
+      tokenExpiresAt: tokens.expiresAt ?? null,
+      status: ConnectorConnectionStatus.ACTIVE,
+      lastError: null,
+      updatedAt: new Date(),
+    };
   }
 
   private async markNeedsReauth(
@@ -498,30 +953,44 @@ export class ConnectorsService {
     );
   }
 
+  private async markGoogleUserNeedsReauth(
+    organizationId: string,
+    userId: string,
+    message?: string,
+  ) {
+    await this.prisma.withTenant(organizationId, (tx) =>
+      tx.connectorConnection.updateMany({
+        where: {
+          organizationId,
+          userId,
+          scope: ConnectorScope.USER,
+          provider: { in: [...GOOGLE_LIVE_PROVIDERS] },
+        },
+        data: {
+          status: ConnectorConnectionStatus.NEEDS_REAUTH,
+          lastError: message?.slice(0, 500) ?? 'Reauthentication required',
+          updatedAt: new Date(),
+        },
+      }),
+    );
+  }
+
   private async requireManageableConnection(
     organizationId: string,
     user: AuthUser,
     connectionId: string,
   ) {
-    const isAdmin = getActiveMembership(user)?.role === MembershipRole.ADMIN;
     const connection = await this.prisma.withTenant(organizationId, (tx) =>
       tx.connectorConnection.findFirst({
-        where: { id: connectionId, organizationId },
+        where: {
+          id: connectionId,
+          organizationId,
+          scope: ConnectorScope.USER,
+          userId: user.id,
+        },
       }),
     );
     if (!connection) throw new NotFoundException('Connector not found');
-    if (connection.scope === ConnectorScope.ORGANIZATION && !isAdmin) {
-      throw new ForbiddenException(
-        'Only organization admins can manage the shared Drive connection',
-      );
-    }
-    if (
-      connection.scope === ConnectorScope.USER &&
-      connection.userId !== user.id &&
-      !isAdmin
-    ) {
-      throw new ForbiddenException('You cannot manage this connector');
-    }
     return connection;
   }
 
@@ -530,10 +999,14 @@ export class ConnectorsService {
     user: AuthUser,
     connectionId: string,
   ) {
-    const isAdmin = getActiveMembership(user)?.role === MembershipRole.ADMIN;
     const connection = await this.prisma.withTenant(organizationId, (tx) =>
       tx.connectorConnection.findFirst({
-        where: { id: connectionId, organizationId },
+        where: {
+          id: connectionId,
+          organizationId,
+          scope: ConnectorScope.USER,
+          userId: user.id,
+        },
         include: {
           connectedBy: { select: { name: true } },
           syncJobs: {
@@ -553,7 +1026,7 @@ export class ConnectorsService {
       }),
     );
     if (!connection) throw new NotFoundException('Connector not found');
-    return this.toStatus(connection, user.id, isAdmin);
+    return this.toStatus(connection, user.id);
   }
 
   private toStatus(
@@ -572,12 +1045,7 @@ export class ConnectorsService {
       syncJobs: { id: string }[];
     },
     viewerUserId: string,
-    isAdmin: boolean,
   ): ConnectorConnectionStatusDto {
-    const canManage =
-      connection.scope === ConnectorScope.ORGANIZATION
-        ? isAdmin
-        : connection.userId === viewerUserId || isAdmin;
     return {
       id: connection.id,
       provider: connection.provider,
@@ -590,8 +1058,9 @@ export class ConnectorsService {
       connectedAt: connection.connectedAt.toISOString(),
       connectedByName: connection.connectedBy?.name ?? null,
       userId: connection.userId,
-      canManage,
-      pendingSync: connection.syncJobs.length > 0,
+      canManage: connection.userId === viewerUserId,
+      pendingSync: false,
+      mode: 'live',
     };
   }
 }

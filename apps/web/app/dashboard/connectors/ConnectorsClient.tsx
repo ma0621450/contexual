@@ -2,13 +2,18 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { FolderIcon, HardDriveIcon, RefreshCwIcon } from 'lucide-react';
+import {
+  CalendarIcon,
+  CheckIcon,
+  GitBranchIcon,
+  HardDriveIcon,
+  MailIcon,
+  RefreshCwIcon,
+} from 'lucide-react';
 import { apiFetch } from '@/lib/api/client';
 import type { ConnectorConnectionStatus } from '@/lib/api/server';
-import {
-  connectGoogleDriveSchema,
-  updateConnectorFoldersSchema,
-} from '@/lib/validations/connectors';
+import { connectGooglePluginsSchema } from '@/lib/validations/connectors';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -18,16 +23,42 @@ import {
 } from '@/components/ui/dialog';
 
 type ConnectorsClientProps = {
-  isAdmin: boolean;
   googleConfigured: boolean;
+  githubConfigured?: boolean;
   connections: ConnectorConnectionStatus[];
 };
 
-type DriveFolderOption = { id: string; name: string };
+type GooglePluginId = 'GOOGLE_DRIVE' | 'GOOGLE_GMAIL' | 'GOOGLE_CALENDAR';
+
+const GOOGLE_PLUGINS: Array<{
+  id: GooglePluginId;
+  title: string;
+  description: string;
+  icon: typeof HardDriveIcon;
+}> = [
+  {
+    id: 'GOOGLE_DRIVE',
+    title: 'Drive',
+    description: 'Search, read, and manage files live in chat.',
+    icon: HardDriveIcon,
+  },
+  {
+    id: 'GOOGLE_GMAIL',
+    title: 'Gmail',
+    description: 'Search, draft, and send mail from chat.',
+    icon: MailIcon,
+  },
+  {
+    id: 'GOOGLE_CALENDAR',
+    title: 'Calendar',
+    description: 'List and manage events while you chat.',
+    icon: CalendarIcon,
+  },
+];
 
 export function ConnectorsClient({
-  isAdmin,
   googleConfigured,
+  githubConfigured = false,
   connections,
 }: ConnectorsClientProps) {
   const router = useRouter();
@@ -35,59 +66,51 @@ export function ConnectorsClient({
   const [notice, setNotice] = useState('');
   const [formError, setFormError] = useState('');
   const [pending, setPending] = useState<string | null>(null);
-  const [folderEditorId, setFolderEditorId] = useState<string | null>(null);
-  const [availableFolders, setAvailableFolders] = useState<DriveFolderOption[]>(
-    [],
-  );
-  const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([]);
-
-  const orgConnection = useMemo(
-    () =>
-      connections.find(
-        (connection) =>
-          connection.provider === 'GOOGLE_DRIVE' &&
-          connection.scope === 'ORGANIZATION',
-      ) ?? null,
-    [connections],
-  );
-  const personalConnection = useMemo(
-    () =>
-      connections.find(
-        (connection) =>
-          connection.provider === 'GOOGLE_DRIVE' &&
-          connection.scope === 'USER',
-      ) ?? null,
-    [connections],
-  );
+  const [modalOpen, setModalOpen] = useState(false);
+  const [selectedPlugins, setSelectedPlugins] = useState<GooglePluginId[]>([
+    'GOOGLE_DRIVE',
+    'GOOGLE_GMAIL',
+    'GOOGLE_CALENDAR',
+  ]);
 
   useEffect(() => {
     const connected = searchParams.get('connected');
     const error = searchParams.get('error');
-    if (connected === 'google-drive') {
-      const scope = searchParams.get('scope');
+    if (connected) {
       setNotice(
-        scope === 'organization'
-          ? 'Google Drive connected for the organization.'
-          : 'Google Drive connected for you only.',
+        `Connected ${connected.replace(/,/g, ', ').replace(/_/g, ' ')}. Chat can use these apps live.`,
       );
+      router.replace('/dashboard/connectors');
     } else if (error) {
       setFormError(decodeURIComponent(error));
+      router.replace('/dashboard/connectors');
     }
-  }, [searchParams]);
+  }, [searchParams, router]);
 
-  async function startConnect(scope: 'ORGANIZATION' | 'USER') {
-    if (pending) return;
-    setFormError('');
-    setNotice('');
-    const parsed = connectGoogleDriveSchema.safeParse({ scope });
+  const byProvider = useMemo(() => {
+    const map = new Map<string, ConnectorConnectionStatus>();
+    for (const connection of connections) {
+      map.set(connection.provider, connection);
+    }
+    return map;
+  }, [connections]);
+
+  const connectedCount = GOOGLE_PLUGINS.filter(
+    (plugin) => byProvider.get(plugin.id)?.status === 'ACTIVE',
+  ).length;
+
+  async function startConnect(plugins: GooglePluginId[]) {
+    const parsed = connectGooglePluginsSchema.safeParse({ plugins });
     if (!parsed.success) {
-      setFormError(parsed.error.issues[0]?.message ?? 'Invalid scope');
+      setFormError(parsed.error.issues[0]?.message ?? 'Invalid selection');
       return;
     }
-    setPending(`connect:${scope}`);
+    setPending(`connect:${plugins.join(',')}`);
+    setFormError('');
+    setNotice('');
     try {
       const result = await apiFetch<{ url: string }>(
-        '/connectors/google-drive/connect',
+        '/connectors/google/connect',
         {
           method: 'POST',
           body: JSON.stringify(parsed.data),
@@ -99,385 +122,414 @@ export function ConnectorsClient({
       }
       window.location.href = result.data.url;
     } catch {
-      setFormError('Unable to start Google Drive connection.');
+      setFormError('Unable to start Google connection.');
     } finally {
       setPending(null);
     }
   }
 
-  async function openFolderEditor(connection: ConnectorConnectionStatus) {
-    if (pending) return;
+  async function startGithubConnect() {
+    setPending('connect:github');
     setFormError('');
     setNotice('');
-    setPending(`folders:${connection.id}`);
     try {
-      const result = await apiFetch<{ folders: DriveFolderOption[] }>(
-        `/connectors/${connection.id}/folders`,
+      const result = await apiFetch<{ url: string }>(
+        '/connectors/github/connect',
+        { method: 'POST', body: JSON.stringify({}) },
       );
       if (!result.ok) {
         setFormError(result.error);
         return;
       }
-      setAvailableFolders(result.data.folders ?? []);
-      setSelectedFolderIds(connection.folders.map((folder) => folder.id));
-      setFolderEditorId(connection.id);
+      window.location.href = result.data.url;
     } catch {
-      setFormError('Unable to load Drive folders.');
+      setFormError('Unable to start GitHub connection.');
     } finally {
       setPending(null);
     }
   }
 
-  async function saveFolders() {
-    if (!folderEditorId || pending) return;
-    const folders = availableFolders.filter((folder) =>
-      selectedFolderIds.includes(folder.id),
-    );
-    const parsed = updateConnectorFoldersSchema.safeParse({ folders });
-    if (!parsed.success) {
-      setFormError(parsed.error.issues[0]?.message ?? 'Invalid folders');
-      return;
-    }
-    setPending('save-folders');
-    setFormError('');
-    try {
-      const result = await apiFetch(`/connectors/${folderEditorId}/folders`, {
-        method: 'PATCH',
-        body: JSON.stringify(parsed.data),
-      });
-      if (!result.ok) {
-        setFormError(result.error);
-        return;
-      }
-      setFolderEditorId(null);
-      setNotice('Folders updated. Run Sync now to import documents.');
-      router.refresh();
-    } catch {
-      setFormError('Unable to save folder selection.');
-    } finally {
-      setPending(null);
-    }
-  }
-
-  async function syncNow(connectionId: string) {
-    if (pending) return;
-    setFormError('');
-    setNotice('');
-    setPending(`sync:${connectionId}`);
-    try {
-      const result = await apiFetch(`/connectors/${connectionId}/sync`, {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
-      if (!result.ok) {
-        setFormError(result.error);
-        return;
-      }
-      setNotice('Sync queued. Files will appear in the library when ready.');
-      router.refresh();
-    } catch {
-      setFormError('Unable to start sync.');
-    } finally {
-      setPending(null);
-    }
-  }
-
-  async function disconnect(connectionId: string) {
-    if (pending) return;
+  async function disconnect(connection: ConnectorConnectionStatus) {
     if (
       !window.confirm(
-        'Disconnect this Google Drive link and remove its synced files from the library?',
+        'Disconnect this app? Chat will lose live access until you reconnect.',
       )
     ) {
       return;
     }
+    setPending(`disconnect:${connection.id}`);
     setFormError('');
-    setNotice('');
-    setPending(`disconnect:${connectionId}`);
     try {
-      const result = await apiFetch(`/connectors/${connectionId}`, {
+      const result = await apiFetch(`/connectors/${connection.id}`, {
         method: 'DELETE',
       });
       if (!result.ok) {
         setFormError(result.error);
         return;
       }
-      setNotice('Google Drive disconnected.');
+      setNotice('App disconnected.');
       router.refresh();
     } catch {
-      setFormError('Unable to disconnect Google Drive.');
+      setFormError('Unable to disconnect.');
     } finally {
       setPending(null);
     }
   }
 
-  function toggleFolder(folderId: string) {
-    setSelectedFolderIds((current) =>
-      current.includes(folderId)
-        ? current.filter((id) => id !== folderId)
-        : [...current, folderId],
+  function togglePlugin(id: GooglePluginId) {
+    setSelectedPlugins((current) =>
+      current.includes(id)
+        ? current.filter((plugin) => plugin !== id)
+        : [...current, id],
     );
   }
 
+  function openChooseApps() {
+    const disconnected = GOOGLE_PLUGINS.filter(
+      (plugin) => byProvider.get(plugin.id)?.status !== 'ACTIVE',
+    ).map((plugin) => plugin.id);
+    setSelectedPlugins(
+      disconnected.length > 0
+        ? disconnected
+        : ['GOOGLE_DRIVE', 'GOOGLE_GMAIL', 'GOOGLE_CALENDAR'],
+    );
+    setModalOpen(true);
+  }
+
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 py-8">
-      <header className="space-y-2">
-        <h1 className="text-2xl font-semibold tracking-tight">Connectors</h1>
-        <p className="text-sm text-muted-foreground">
-          Link Google Drive so selected folders stay searchable in chat without
-          manual uploads. Organization links are shared; personal links stay
-          private to you.
+    <div className="mx-auto w-full max-w-[1118px] px-4 pt-8 pb-10 sm:px-6">
+      <div>
+        <h1 className="text-[32px] leading-10 font-semibold tracking-[-1.2px] text-white sm:text-[48px] sm:leading-[56px] sm:tracking-[-1.92px]">
+          Connectors
+        </h1>
+        <p className="mt-1 max-w-xl text-sm text-[#a1a1aa]">
+          Connect personal apps so chat can use them live. Each connection stays
+          private to your account.
         </p>
-      </header>
+      </div>
 
-      {!googleConfigured ? (
-        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
-          Google Drive is not configured on this server. Set{' '}
-          <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code>, and{' '}
-          <code>GOOGLE_OAUTH_REDIRECT_URI</code> on the API.
-        </p>
-      ) : null}
-
-      {notice ? (
-        <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm">
-          {notice}
-        </p>
-      ) : null}
       {formError ? (
-        <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <p role="alert" className="mt-6 text-sm text-destructive">
           {formError}
         </p>
       ) : null}
+      {notice ? (
+        <p role="status" className="mt-6 text-sm text-[#d4d4d8]">
+          {notice}
+        </p>
+      ) : null}
 
-      <section className="space-y-4">
-        <div className="flex items-center gap-2">
-          <HardDriveIcon className="h-5 w-5" />
-          <h2 className="text-lg font-medium">Google Drive</h2>
+      <section className="mt-10">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-[18px] font-semibold text-white">Google</h2>
+            <p className="mt-1 max-w-lg text-sm text-[#a1a1aa]">
+              Drive, Gmail, and Calendar from your Google account.
+              {connectedCount > 0
+                ? ` ${connectedCount} of ${GOOGLE_PLUGINS.length} connected.`
+                : null}
+            </p>
+          </div>
+          {googleConfigured ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-9 text-[#a1a1aa] hover:bg-white/5 hover:text-white"
+              disabled={pending !== null}
+              onClick={openChooseApps}
+            >
+              Choose apps
+            </Button>
+          ) : null}
         </div>
 
-        <ConnectionCard
-          title="Organization"
-          description="Shared with every member. Only admins can connect or manage."
-          connection={orgConnection}
-          canConnect={isAdmin && googleConfigured && !orgConnection}
-          pending={pending}
-          onConnect={() => startConnect('ORGANIZATION')}
-          onFolders={
-            orgConnection?.canManage
-              ? () => openFolderEditor(orgConnection)
-              : undefined
-          }
-          onSync={
-            orgConnection?.canManage
-              ? () => syncNow(orgConnection.id)
-              : undefined
-          }
-          onDisconnect={
-            orgConnection?.canManage
-              ? () => disconnect(orgConnection.id)
-              : undefined
-          }
-        />
+        {!googleConfigured ? (
+          <div className="mt-4 rounded-2xl border border-dashed border-white/10 bg-[#161616] px-6 py-12 text-center">
+            <p className="text-sm text-[#a1a1aa]">
+              Google is not configured on this server. Set{' '}
+              <code className="text-xs text-[#d4d4d8]">GOOGLE_CLIENT_ID</code> and{' '}
+              <code className="text-xs text-[#d4d4d8]">GOOGLE_CLIENT_SECRET</code>{' '}
+              on the API, then restart.
+            </p>
+          </div>
+        ) : (
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {GOOGLE_PLUGINS.map((plugin) => {
+              const Icon = plugin.icon;
+              const connection = byProvider.get(plugin.id) ?? null;
+              const status = connection?.status;
+              const pill =
+                status === 'ACTIVE'
+                  ? 'Connected'
+                  : status === 'NEEDS_REAUTH'
+                    ? 'Needs reconnect'
+                    : 'Not connected';
 
-        <ConnectionCard
-          title="Personal"
-          description="Only you can search these files, even if you are an org owner."
-          connection={personalConnection}
-          canConnect={googleConfigured && !personalConnection}
-          pending={pending}
-          onConnect={() => startConnect('USER')}
-          onFolders={
-            personalConnection?.canManage
-              ? () => openFolderEditor(personalConnection)
-              : undefined
-          }
-          onSync={
-            personalConnection?.canManage
-              ? () => syncNow(personalConnection.id)
-              : undefined
-          }
-          onDisconnect={
-            personalConnection?.canManage
-              ? () => disconnect(personalConnection.id)
-              : undefined
-          }
-        />
+              return (
+                <article
+                  key={plugin.id}
+                  className="flex min-h-[220px] flex-col rounded-2xl border border-white/10 bg-[#161616] p-5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="flex size-10 items-center justify-center rounded-full border border-white/10 bg-black/30">
+                      <Icon className="size-4 text-[#a1a1aa]" />
+                    </span>
+                    <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] text-[#d4d4d8]">
+                      {pill}
+                    </span>
+                  </div>
+                  <h3 className="mt-4 text-[18px] font-semibold text-white">
+                    {plugin.title}
+                  </h3>
+                  <p className="mt-2 flex-1 text-sm leading-5 text-[#a1a1aa]">
+                    {plugin.description}
+                  </p>
+                  {connection?.externalAccountEmail ? (
+                    <p className="mt-2 text-xs text-[#8b8b93]">
+                      {connection.externalAccountEmail}
+                    </p>
+                  ) : null}
+                  {connection?.lastError ? (
+                    <p className="mt-2 text-xs text-destructive">
+                      {connection.lastError}
+                    </p>
+                  ) : null}
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {!connection || status === 'DISABLED' ? (
+                      <Button
+                        type="button"
+                        className="h-9 rounded-lg bg-[#2a2a2a] px-3 text-sm text-white hover:bg-[#333333]"
+                        disabled={pending !== null}
+                        onClick={() => void startConnect([plugin.id])}
+                      >
+                        Connect
+                      </Button>
+                    ) : null}
+                    {status === 'NEEDS_REAUTH' ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-9 text-[#a1a1aa] hover:bg-white/5 hover:text-white"
+                        disabled={pending !== null}
+                        onClick={() => void startConnect([plugin.id])}
+                      >
+                        <RefreshCwIcon className="mr-1.5 size-3.5" />
+                        Reconnect
+                      </Button>
+                    ) : null}
+                    {connection && connection.canManage ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-9 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        disabled={pending === `disconnect:${connection.id}`}
+                        onClick={() => void disconnect(connection)}
+                      >
+                        {pending === `disconnect:${connection.id}`
+                          ? 'Disconnecting…'
+                          : 'Disconnect'}
+                      </Button>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </section>
 
-      <Dialog
-        open={Boolean(folderEditorId)}
-        onOpenChange={(open) => {
-          if (!open) setFolderEditorId(null);
-        }}
-      >
-        <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Select Drive folders</DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            Only files directly inside the selected folders are synced (not
-            nested subfolders in v1).
+      <section className="mt-12">
+        <div>
+          <h2 className="text-[18px] font-semibold text-white">GitHub</h2>
+          <p className="mt-1 max-w-lg text-sm text-[#a1a1aa]">
+            Chat can use the GitHub tools your App install actually grants.
+            Create, delete, and other admin actions need Administration
+            permission. Destructive actions always require approval.
           </p>
-          <div className="mt-3 max-h-80 space-y-2 overflow-y-auto">
-            {availableFolders.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No folders found in this Google account.
-              </p>
-            ) : (
-              availableFolders.map((folder) => {
-                const checked = selectedFolderIds.includes(folder.id);
+        </div>
+        {!githubConfigured ? (
+          <div className="mt-4 rounded-2xl border border-dashed border-white/10 bg-[#161616] px-6 py-12 text-center">
+            <p className="text-sm text-[#a1a1aa]">
+              GitHub is not configured on this server. Set{' '}
+              <code className="text-xs text-[#d4d4d8]">GITHUB_APP_CLIENT_ID</code>{' '}
+              and{' '}
+              <code className="text-xs text-[#d4d4d8]">
+                GITHUB_APP_CLIENT_SECRET
+              </code>{' '}
+              on the API, then restart.
+            </p>
+          </div>
+        ) : (
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {(() => {
+              const connection = byProvider.get('GITHUB') ?? null;
+              const status = connection?.status;
+              const pill =
+                status === 'ACTIVE'
+                  ? 'Connected'
+                  : status === 'NEEDS_REAUTH'
+                    ? 'Needs reconnect'
+                    : 'Not connected';
+              return (
+                <article className="flex min-h-[220px] flex-col rounded-2xl border border-white/10 bg-[#161616] p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="flex size-10 items-center justify-center rounded-full border border-white/10 bg-black/30">
+                      <GitBranchIcon className="size-4 text-[#a1a1aa]" />
+                    </span>
+                    <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] text-[#d4d4d8]">
+                      {pill}
+                    </span>
+                  </div>
+                  <h3 className="mt-4 text-[18px] font-semibold text-white">
+                    GitHub
+                  </h3>
+                  <p className="mt-2 flex-1 text-sm leading-5 text-[#a1a1aa]">
+                    Live in chat, limited to the permissions granted on your
+                    GitHub App install. Reconnect after changing App permissions.
+                  </p>
+                  {connection?.externalAccountEmail ? (
+                    <p className="mt-2 text-xs text-[#8b8b93]">
+                      {connection.externalAccountEmail}
+                    </p>
+                  ) : null}
+                  {connection?.lastError ? (
+                    <p className="mt-2 text-xs text-destructive">
+                      {connection.lastError}
+                    </p>
+                  ) : null}
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {!connection || status === 'DISABLED' ? (
+                      <Button
+                        type="button"
+                        className="h-9 rounded-lg bg-[#2a2a2a] px-3 text-sm text-white hover:bg-[#333333]"
+                        disabled={pending !== null}
+                        onClick={() => void startGithubConnect()}
+                      >
+                        Connect
+                      </Button>
+                    ) : null}
+                    {status === 'NEEDS_REAUTH' ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-9 text-[#a1a1aa] hover:bg-white/5 hover:text-white"
+                        disabled={pending !== null}
+                        onClick={() => void startGithubConnect()}
+                      >
+                        <RefreshCwIcon className="mr-1.5 size-3.5" />
+                        Reconnect
+                      </Button>
+                    ) : null}
+                    {connection && connection.canManage ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-9 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        disabled={pending === `disconnect:${connection.id}`}
+                        onClick={() => void disconnect(connection)}
+                      >
+                        {pending === `disconnect:${connection.id}`
+                          ? 'Disconnecting…'
+                          : 'Disconnect'}
+                      </Button>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })()}
+          </div>
+        )}
+      </section>
+
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent
+          className="gap-0 overflow-hidden rounded-2xl border-white/10 bg-[#161616] p-0 text-white shadow-2xl sm:max-w-[440px]"
+          style={{ backgroundColor: '#161616' }}
+        >
+          <div className="border-b border-white/10 px-6 py-5">
+            <DialogHeader>
+              <DialogTitle className="text-[22px] font-semibold tracking-[-0.4px] text-white">
+                Choose Google apps
+              </DialogTitle>
+            </DialogHeader>
+            <p className="mt-2 text-sm leading-6 text-[#a1a1aa]">
+              Select which Google apps to authorize with your personal account.
+              You can connect one or several at once.
+            </p>
+          </div>
+
+          <div className="px-6 py-4">
+            <div className="flex flex-col gap-1.5 rounded-xl border border-white/10 bg-black/25 p-1.5">
+              {GOOGLE_PLUGINS.map((plugin) => {
+                const checked = selectedPlugins.includes(plugin.id);
+                const Icon = plugin.icon;
                 return (
                   <label
-                    key={folder.id}
-                    className="flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-sm"
+                    key={plugin.id}
+                    className={cn(
+                      'flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2.5 transition-colors',
+                      checked ? 'bg-white/[0.05]' : 'hover:bg-white/[0.03]',
+                    )}
                   >
                     <input
                       type="checkbox"
-                      className="mt-1"
+                      className="sr-only"
                       checked={checked}
-                      onChange={() => toggleFolder(folder.id)}
+                      onChange={() => togglePlugin(plugin.id)}
                     />
-                    <span className="flex items-center gap-2">
-                      <FolderIcon className="h-4 w-4 shrink-0" />
-                      {folder.name}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'flex size-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors',
+                        checked
+                          ? 'border-white bg-white text-[#111111]'
+                          : 'border-white/25 bg-transparent',
+                      )}
+                    >
+                      {checked ? (
+                        <CheckIcon className="size-3" strokeWidth={3} />
+                      ) : null}
+                    </span>
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/30">
+                      <Icon className="size-3.5 text-[#a1a1aa]" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-white">
+                        {plugin.title}
+                      </span>
+                      <span className="mt-0.5 block text-xs leading-5 text-[#8b8b93]">
+                        {plugin.description}
+                      </span>
                     </span>
                   </label>
                 );
-              })
-            )}
+              })}
+            </div>
           </div>
-          <div className="mt-4 flex justify-end gap-2">
+
+          <div className="flex justify-end gap-2 border-t border-white/10 px-6 py-4">
             <Button
               type="button"
-              variant="outline"
-              onClick={() => setFolderEditorId(null)}
-              disabled={pending === 'save-folders'}
+              variant="ghost"
+              className="h-9 text-[#a1a1aa] hover:bg-white/5 hover:text-white"
+              onClick={() => setModalOpen(false)}
             >
               Cancel
             </Button>
             <Button
               type="button"
-              onClick={() => void saveFolders()}
-              disabled={pending === 'save-folders'}
+              className="h-9 rounded-lg bg-white px-3 text-sm text-[#111111] hover:bg-white/90"
+              disabled={selectedPlugins.length === 0 || pending !== null}
+              onClick={() => {
+                setModalOpen(false);
+                void startConnect(selectedPlugins);
+              }}
             >
-              {pending === 'save-folders' ? 'Saving…' : 'Save folders'}
+              Continue with Google
             </Button>
           </div>
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-
-function ConnectionCard({
-  title,
-  description,
-  connection,
-  canConnect,
-  pending,
-  onConnect,
-  onFolders,
-  onSync,
-  onDisconnect,
-}: {
-  title: string;
-  description: string;
-  connection: ConnectorConnectionStatus | null;
-  canConnect: boolean;
-  pending: string | null;
-  onConnect: () => void;
-  onFolders?: () => void;
-  onSync?: () => void;
-  onDisconnect?: () => void;
-}) {
-  return (
-    <div className="rounded-lg border px-4 py-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h3 className="font-medium">{title}</h3>
-          <p className="text-sm text-muted-foreground">{description}</p>
-        </div>
-        {canConnect ? (
-          <Button
-            type="button"
-            size="sm"
-            onClick={onConnect}
-            disabled={Boolean(pending)}
-          >
-            Connect
-          </Button>
-        ) : null}
-      </div>
-
-      {connection ? (
-        <div className="mt-4 space-y-3 border-t pt-3 text-sm">
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
-            <span>
-              Status:{' '}
-              <span className="text-foreground">{connection.status}</span>
-            </span>
-            {connection.externalAccountEmail ? (
-              <span>{connection.externalAccountEmail}</span>
-            ) : null}
-            {connection.pendingSync ? <span>Sync in progress…</span> : null}
-          </div>
-          <p className="text-muted-foreground">
-            Folders:{' '}
-            {connection.folders.length
-              ? connection.folders.map((folder) => folder.name).join(', ')
-              : 'None selected'}
-          </p>
-          {connection.lastSyncedAt ? (
-            <p className="text-muted-foreground">
-              Last synced {new Date(connection.lastSyncedAt).toLocaleString()}
-            </p>
-          ) : null}
-          {connection.lastError ? (
-            <p className="text-destructive">{connection.lastError}</p>
-          ) : null}
-          {connection.canManage ? (
-            <div className="flex flex-wrap gap-2">
-              {onFolders ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={onFolders}
-                  disabled={Boolean(pending)}
-                >
-                  <FolderIcon className="mr-1 h-4 w-4" />
-                  Folders
-                </Button>
-              ) : null}
-              {onSync ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={onSync}
-                  disabled={Boolean(pending) || connection.folders.length === 0}
-                >
-                  <RefreshCwIcon className="mr-1 h-4 w-4" />
-                  Sync now
-                </Button>
-              ) : null}
-              {onDisconnect ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="destructive"
-                  onClick={onDisconnect}
-                  disabled={Boolean(pending)}
-                >
-                  Disconnect
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : (
-        <p className="mt-3 text-sm text-muted-foreground">Not connected.</p>
-      )}
     </div>
   );
 }

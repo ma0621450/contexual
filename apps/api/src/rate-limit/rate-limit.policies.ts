@@ -41,4 +41,7 @@ export const RATE_LIMITS = {
 
   platformLoginIp: rule('platform-login:ip', 20, 15 * MINUTE),
   platformLoginAccount: rule('platform-login-fail:account', 5, 15 * MINUTE),
+
+  connectorActionDecide: rule('connector-action:decide', 60, 15 * MINUTE),
+  connectorGithubConnect: rule('connector-github:connect', 20, HOUR),
 } as const satisfies Record<string, RateLimitRule>;

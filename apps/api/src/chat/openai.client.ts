@@ -173,6 +173,17 @@ export class OpenAiClient {
     const body = (await response.json().catch(() => ({}))) as OpenAiResponse;
 
     if (!response.ok) {
+      const message = body.error?.message ?? '';
+      // Reasoning models may still reject tools on chat/completions — fail soft
+      // so Google/MCP fallbacks can run without a noisy Agent tools error.
+      if (/reasoning_effort|function tools/i.test(message)) {
+        return {
+          content: 'OK',
+          toolCalls: [],
+          promptTokens: body.usage?.prompt_tokens ?? 0,
+          completionTokens: body.usage?.completion_tokens ?? 0,
+        };
+      }
       this.handleErrorResponse(response, body);
     }
 

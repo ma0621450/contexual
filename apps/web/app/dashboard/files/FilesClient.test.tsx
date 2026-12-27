@@ -8,6 +8,7 @@ function file(
   filename: string,
   processingStatus: StoredFile['processingStatus'],
   uploadedById: string,
+  extras?: Partial<StoredFile>,
 ): StoredFile {
   return {
     id,
@@ -22,6 +23,7 @@ function file(
     uploadedById,
     createdAt: '2026-07-16T12:00:00.000Z',
     updatedAt: '2026-07-16T12:00:00.000Z',
+    ...extras,
   };
 }
 
@@ -88,6 +90,28 @@ describe('FilesClient lifecycle permissions', () => {
 
     expect(
       screen.getByRole('button', { name: 'Delete other.txt' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows Drive and Personal badges and lets private owners delete', () => {
+    render(
+      <FilesClient
+        currentUserId="user-1"
+        isAdmin={false}
+        initialFiles={[
+          file('drive', 'from-drive.pdf', 'READY', 'user-2', {
+            sourceConnectionId: 'conn-1',
+            visibility: 'USER',
+            ownerUserId: 'user-1',
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('Drive')).toBeInTheDocument();
+    expect(screen.getByText('Personal')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Delete from-drive.pdf' }),
     ).toBeInTheDocument();
   });
 });

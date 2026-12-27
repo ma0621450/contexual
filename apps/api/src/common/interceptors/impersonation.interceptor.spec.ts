@@ -71,6 +71,8 @@ describe('ImpersonationInterceptor', () => {
     ['POST', '/api/billing/checkout'],
     ['DELETE', '/api/organizations/members/membership-1'],
     ['POST', '/api/onboarding/transfer-admin'],
+    ['POST', '/api/connector-actions/req-1/approve'],
+    ['POST', '/api/connector-actions/req-1/reject'],
   ])('blocks %s %s during impersonation', async (method, path) => {
     await expect(
       run(contextFor(method, path, impersonatedUser)),

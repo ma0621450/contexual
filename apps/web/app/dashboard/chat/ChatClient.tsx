@@ -45,6 +45,7 @@ import {
   streamRegenerate,
   streamEditMessage,
   apiFetch,
+  appendAssistantFollowUp,
   searchConversations,
   renameConversation,
   deleteMessage,
@@ -380,6 +381,20 @@ export function ChatClient({
   const [liveTools, setLiveTools] = useState<
     Array<{ title: string; status: string; detail?: string }>
   >([]);
+  const [pendingApprovals, setPendingApprovals] = useState<
+    Array<{
+      requestId: string;
+      title: string;
+      summary: string;
+      consequences: string;
+      risk: string;
+      expiresAt: string;
+      toolName: string;
+    }>
+  >([]);
+  const [approvalBusy, setApprovalBusy] = useState<string | null>(null);
+  const [approvalModalOpen, setApprovalModalOpen] = useState(false);
+  const [approvalModalKey, setApprovalModalKey] = useState(0);
   const [citations, setCitations] = useState<
     Array<{ id: string; title: string; url?: string; snippet?: string }>
   >([]);
@@ -405,6 +420,12 @@ export function ChatClient({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sidebarSearchRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const approvalFollowUpRef = useRef<{
+    userMessage: string;
+    toolDetail: string;
+    title: string;
+    failed?: boolean;
+  } | null>(null);
   const cancelledUploads = useRef(new Set<string>());
   const uploading = pendingUploads.length > 0;
   const activeConversation = conversations.find((item) => item.id === activeId);
@@ -590,6 +611,210 @@ export function ChatClient({
     setAtBottom(true);
   }
 
+  const activeApproval = pendingApprovals[0] ?? null;
+
+  async function applyApprovalOutcome(outcome: {
+    userMessage: string;
+    toolDetail: string;
+    title: string;
+    tone?: 'success' | 'error';
+  }) {
+    setLiveTools((prev) => {
+      const cleaned = prev.filter(
+        (item) =>
+          !/awaiting your approval/i.test(item.detail ?? '') &&
+          item.title !== outcome.title &&
+          item.title !== 'GitHub',
+      );
+      return [
+        ...cleaned,
+        {
+          title: outcome.title,
+          status: 'done',
+          detail: outcome.toolDetail,
+        },
+      ];
+    });
+
+    const content = outcome.userMessage.trim();
+    if (!content) return;
+
+    await appendApprovalChatNote(content, outcome.tone ?? 'success');
+  }
+
+  async function applyApprovalFailure(message: string) {
+    setLiveTools([]);
+    const content = message.trim() || 'The approved action failed.';
+    const saved = await appendApprovalChatNote(content, 'error');
+    if (!saved) setError(content);
+  }
+
+  async function appendApprovalChatNote(
+    content: string,
+    tone: 'success' | 'error',
+  ): Promise<boolean> {
+    const conversationId = activeId;
+    if (conversationId) {
+      const saved = await appendAssistantFollowUp(
+        conversationId,
+        content,
+        tone,
+      );
+      if (saved.ok) {
+        setMessages((prev) => {
+          if (prev.some((message) => message.id === saved.data.id)) {
+            return prev;
+          }
+          return [
+            ...prev,
+            {
+              id: saved.data.id,
+              role: 'ASSISTANT',
+              content: saved.data.content,
+              createdAt: saved.data.createdAt,
+              parentId: saved.data.parentId ?? activeLeafId,
+              metadata: {
+                ...saved.data.metadata,
+                kind: 'approval_result',
+                tone,
+              },
+            },
+          ];
+        });
+        setActiveLeafId(saved.data.id);
+        setAtBottom(true);
+        return true;
+      }
+    }
+
+    const localId = createTempId('approval-result');
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: localId,
+        role: 'ASSISTANT',
+        content,
+        createdAt: new Date().toISOString(),
+        parentId: activeLeafId,
+        metadata: { kind: 'approval_result', tone },
+      },
+    ]);
+    setActiveLeafId(localId);
+    setAtBottom(true);
+    return true;
+  }
+
+  async function decideApproval(
+    requestId: string,
+    decision: 'approve' | 'reject',
+  ) {
+    setApprovalBusy(requestId);
+    const result = await apiFetch<{
+      requestId: string;
+      status: 'EXECUTED' | 'FAILED' | string;
+      toolName?: string;
+      resultSummary?: string;
+      userMessage?: string | null;
+      toolDetail?: string | null;
+      conversationId?: string | null;
+      error?: string;
+      nextApproval?: {
+        requestId: string;
+        title: string;
+        summary: string;
+        consequences: string;
+        risk: string;
+        expiresAt: string;
+        toolName: string;
+      } | null;
+    }>(`/connector-actions/${requestId}/${decision}`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    setApprovalBusy(null);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    const approval = pendingApprovals.find(
+      (item) => item.requestId === requestId,
+    );
+    const followUp = result.data.nextApproval ?? null;
+    setPendingApprovals((prev) => {
+      const next = prev.filter((item) => item.requestId !== requestId);
+      if (followUp && !next.some((item) => item.requestId === followUp.requestId)) {
+        next.push({
+          requestId: followUp.requestId,
+          title: followUp.title,
+          summary: followUp.summary,
+          consequences: followUp.consequences,
+          risk: followUp.risk,
+          expiresAt: followUp.expiresAt,
+          toolName: followUp.toolName,
+        });
+      }
+      setApprovalModalOpen(next.length > 0);
+      if (followUp) setApprovalModalKey((key) => key + 1);
+      return next;
+    });
+
+    if (decision === 'reject') {
+      setLiveTools((prev) =>
+        prev.filter(
+          (item) => !/awaiting your approval/i.test(item.detail ?? ''),
+        ),
+      );
+      return;
+    }
+
+    if (result.data.status === 'FAILED') {
+      const message =
+        result.data.userMessage?.trim() ||
+        result.data.error?.trim() ||
+        'The approved action failed.';
+      if (sending) {
+        approvalFollowUpRef.current = {
+          userMessage: message,
+          toolDetail: 'Failed',
+          title: approval?.title ?? 'Action',
+          failed: true,
+        };
+        setLiveTools([]);
+        return;
+      }
+      await applyApprovalFailure(message);
+      return;
+    }
+
+    const outcome = {
+      userMessage:
+        result.data.userMessage?.trim() ||
+        approval?.summary ||
+        'Action completed.',
+      toolDetail: result.data.toolDetail?.trim() || approval?.title || 'Done',
+      title: approval?.title ?? 'Action',
+    };
+
+    // If the assistant turn is still streaming, wait until it finishes so the
+    // success note lands after the "waiting for approval" reply.
+    if (sending) {
+      approvalFollowUpRef.current = outcome;
+      setLiveTools((prev) => [
+        ...prev.filter(
+          (item) => !/awaiting your approval/i.test(item.detail ?? ''),
+        ),
+        {
+          title: outcome.title,
+          status: 'done',
+          detail: outcome.toolDetail,
+        },
+      ]);
+      return;
+    }
+
+    await applyApprovalOutcome(outcome);
+  }
+
   async function openConversation(id: string) {
     if (loadingConversation) return;
     setActiveId(id);
@@ -598,6 +823,9 @@ export function ChatClient({
     setAtBottom(true);
     setActiveCanvas(null);
     setMessageUsage({});
+    setPendingApprovals([]);
+    setApprovalModalOpen(false);
+    setApprovalBusy(null);
     setLoadingConversation(true);
     try {
       const result = await apiFetch<ConversationDetail>(
@@ -656,6 +884,9 @@ export function ChatClient({
     setSelectedMcpServerIds([]);
     setLiveTools([]);
     setCitations([]);
+    setPendingApprovals([]);
+    setApprovalModalOpen(false);
+    setApprovalBusy(null);
     for (const item of attachments) {
       if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
     }
@@ -864,6 +1095,28 @@ export function ChatClient({
             });
           }
 
+          if (event.type === 'approval_required') {
+            const nextApproval = {
+              requestId: event.requestId,
+              title: event.title,
+              summary: event.summary,
+              consequences: event.consequences,
+              risk: event.risk,
+              expiresAt: event.expiresAt,
+              toolName: event.toolName,
+            };
+            setPendingApprovals((prev) => {
+              const without = prev.filter(
+                (item) => item.requestId !== event.requestId,
+              );
+              return [...without, nextApproval];
+            });
+            // Always re-open (and remount) so a later turn can show the same
+            // pending request after the modal was closed.
+            setApprovalModalOpen(true);
+            setApprovalModalKey((key) => key + 1);
+          }
+
           if (event.type === 'citation') {
             setCitations((prev) =>
               prev.some((item) => item.id === event.id) ? prev : [...prev, event],
@@ -931,6 +1184,19 @@ export function ChatClient({
               ...prev,
               [event.message.id]: event.usage,
             }));
+
+            const queuedApproval = approvalFollowUpRef.current;
+            if (queuedApproval) {
+              approvalFollowUpRef.current = null;
+              // Defer so activeLeafId from this done event is committed first.
+              void Promise.resolve().then(() => {
+                if (queuedApproval.failed) {
+                  void applyApprovalFailure(queuedApproval.userMessage);
+                  return;
+                }
+                void applyApprovalOutcome(queuedApproval);
+              });
+            }
 
             const nextModel = event.usage.model || model;
             const nextProvider =
@@ -2468,59 +2734,6 @@ export function ChatClient({
               </div>
             ) : (
               <div className="space-y-8">
-                {liveTools.length || citations.length ? (
-                  <div className="space-y-2">
-                    {liveTools.map((tool, index) => (
-                      <div
-                        key={`${tool.title}-${index}`}
-                        className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/30 px-3 py-2.5"
-                      >
-                        <span className="mt-0.5 text-sm">
-                          {tool.status === 'running'
-                            ? '…'
-                            : tool.status === 'error'
-                              ? '!'
-                              : '✓'}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium">{tool.title}</p>
-                          {tool.detail ? (
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                              {tool.detail}
-                            </p>
-                          ) : null}
-                        </div>
-                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-                          {tool.status}
-                        </span>
-                      </div>
-                    ))}
-                    {citations.length ? (
-                      <div className="flex flex-wrap gap-1.5 px-0.5">
-                        {citations.map((citation) =>
-                          citation.url ? (
-                            <a
-                              key={citation.id}
-                              href={citation.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted"
-                            >
-                              {citation.title}
-                            </a>
-                          ) : (
-                            <span
-                              key={citation.id}
-                              className="rounded-md border border-border bg-background px-2 py-1 text-[11px]"
-                            >
-                              {citation.title}
-                            </span>
-                          ),
-                        )}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
                 {visibleMessages.map((message, index) => {
                   const next = visibleMessages[index + 1];
                   const previous = visibleMessages[index - 1];
@@ -2587,6 +2800,68 @@ export function ChatClient({
                     <div key={message.id}>{renderMessageRow(message, index)}</div>
                   );
                 })}
+                {liveTools.length || citations.length ? (
+                  <div
+                    className="space-y-2"
+                    role="status"
+                    aria-live="polite"
+                    aria-label="Agent activity"
+                  >
+                    {liveTools.map((tool, index) => (
+                      <div
+                        key={`${tool.title}-${index}`}
+                        className="flex items-start gap-2.5 rounded-lg border border-border/80 bg-muted/25 px-3 py-2"
+                      >
+                        <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+                          {tool.status === 'running' ? (
+                            <LoaderCircleIcon className="size-3.5 animate-spin" />
+                          ) : tool.status === 'error' ? (
+                            <TriangleAlertIcon className="size-3.5 text-destructive" />
+                          ) : (
+                            <CheckIcon className="size-3.5 text-foreground" />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium leading-5">
+                            {tool.title}
+                          </p>
+                          {tool.detail ? (
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              {tool.detail}
+                            </p>
+                          ) : null}
+                        </div>
+                        <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                          {tool.status}
+                        </span>
+                      </div>
+                    ))}
+                    {citations.length ? (
+                      <div className="flex flex-wrap gap-1.5 px-0.5">
+                        {citations.map((citation) =>
+                          citation.url ? (
+                            <a
+                              key={citation.id}
+                              href={citation.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted"
+                            >
+                              {citation.title}
+                            </a>
+                          ) : (
+                            <span
+                              key={citation.id}
+                              className="rounded-md border border-border bg-background px-2 py-1 text-[11px]"
+                            >
+                              {citation.title}
+                            </span>
+                          ),
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             )}
           </div>
@@ -3372,6 +3647,78 @@ export function ChatClient({
           });
         }}
       />
+
+      <Dialog
+        key={`approval-${approvalModalKey}`}
+        open={approvalModalOpen && activeApproval !== null}
+        onOpenChange={(open) => {
+          // Approvals require an explicit decision; keep the modal up while pending.
+          if (!open && pendingApprovals.length > 0) {
+            setApprovalModalOpen(true);
+            return;
+          }
+          setApprovalModalOpen(open);
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="max-w-md gap-5"
+          onPointerDownOutside={(event) => event.preventDefault()}
+          onEscapeKeyDown={(event) => event.preventDefault()}
+          onInteractOutside={(event) => event.preventDefault()}
+        >
+          {activeApproval ? (
+            <>
+              <DialogHeader className="gap-2 space-y-0 text-left sm:text-left">
+                <DialogTitle className="text-base font-semibold text-foreground">
+                  {activeApproval.title}
+                </DialogTitle>
+                <DialogDescription className="text-sm text-muted-foreground">
+                  {activeApproval.summary}
+                </DialogDescription>
+              </DialogHeader>
+
+              {activeApproval.consequences ? (
+                <p className="text-sm text-muted-foreground">
+                  {activeApproval.consequences}
+                </p>
+              ) : null}
+
+              <p className="text-xs text-muted-foreground">
+                Expires {new Date(activeApproval.expiresAt).toLocaleString()}
+                {pendingApprovals.length > 1
+                  ? ` · ${pendingApprovals.length - 1} more waiting`
+                  : null}
+              </p>
+
+              <DialogFooter className="sm:justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={approvalBusy !== null}
+                  onClick={() =>
+                    void decideApproval(activeApproval.requestId, 'reject')
+                  }
+                >
+                  Reject
+                </Button>
+                <Button
+                  type="button"
+                  disabled={approvalBusy !== null}
+                  className="bg-foreground text-background hover:bg-foreground/90"
+                  onClick={() =>
+                    void decideApproval(activeApproval.requestId, 'approve')
+                  }
+                >
+                  {approvalBusy === activeApproval.requestId
+                    ? 'Approving…'
+                    : 'Approve'}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={instructionsOpen} onOpenChange={setInstructionsOpen}>
         <DialogContent>

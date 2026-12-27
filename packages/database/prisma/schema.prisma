@@ -80,6 +80,31 @@ enum FileProcessingJobStatus {
 
 enum ConnectorProvider {
   GOOGLE_DRIVE
+  GOOGLE_GMAIL
+  GOOGLE_CALENDAR
+  GITHUB
+}
+
+enum ConnectorActionRisk {
+  READ
+  LOW_RISK
+  HIGH_RISK
+}
+
+enum ConnectorActionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  EXECUTING
+  EXECUTED
+  FAILED
+  CANCELLED
+}
+
+enum ConnectorLowRiskMode {
+  AUTO
+  ASK
 }
 
 enum ConnectorScope {
@@ -216,6 +241,9 @@ model User {
   connectedMcpServers           OrganizationMcpServer[]
   connectorConnections          ConnectorConnection[]           @relation("ConnectorConnectedBy")
   ownedConnectorConnections     ConnectorConnection[]           @relation("ConnectorOwner")
+  connectorActionRequests       ConnectorActionRequest[]
+  connectorActionPreferences    ConnectorActionPreference[]
+  connectorActivityEvents       ConnectorActivityEvent[]
   impersonations                ImpersonationGrant[]            @relation("ImpersonationTarget")
   exportJobs                    OrganizationExportJob[]         @relation("ExportRequester")
   deletionRequests              OrganizationDeletionRequest[]   @relation("DeletionRequester")
@@ -267,11 +295,14 @@ model Organization {
   retentionJobs          DataRetentionJob[]
   exportJobs             OrganizationExportJob[]
   deletionRequests       OrganizationDeletionRequest[]
-  connectorConnections   ConnectorConnection[]
-  connectorSyncJobs      ConnectorSyncJob[]
-  providers              OrganizationProvider[]
-  mcpServers             OrganizationMcpServer[]
-  impersonationGrants    ImpersonationGrant[]
+  connectorConnections      ConnectorConnection[]
+  connectorSyncJobs         ConnectorSyncJob[]
+  connectorActionRequests   ConnectorActionRequest[]
+  connectorActionPreferences ConnectorActionPreference[]
+  connectorActivityEvents   ConnectorActivityEvent[]
+  providers                 OrganizationProvider[]
+  mcpServers                OrganizationMcpServer[]
+  impersonationGrants       ImpersonationGrant[]
 
   storageBytesUsed BigInt @default(0)
   storedFileCount  Int    @default(0)
@@ -572,6 +603,8 @@ model ConnectorConnection {
   syncJobs     ConnectorSyncJob[]
   items        ConnectorItem[]
   files        StoredFile[]
+  actionRequests ConnectorActionRequest[]
+  activityEvents ConnectorActivityEvent[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -579,6 +612,89 @@ model ConnectorConnection {
   @@index([organizationId, provider])
   @@index([organizationId, userId, provider])
   @@index([connectedById])
+}
+
+/// Pending or completed supervised connector/MCP action requiring (or having received) approval.
+model ConnectorActionRequest {
+  id                 String                @id @default(cuid())
+  organizationId     String
+  userId             String
+  conversationId     String?
+  messageId          String?
+  connectionId       String?
+  provider           ConnectorProvider?
+  toolName           String
+  risk               ConnectorActionRisk
+  title              String
+  summary            String
+  consequences       String
+  argsJson           Json
+  payloadHash        String
+  status             ConnectorActionStatus @default(PENDING)
+  expiresAt          DateTime
+  approvalTokenHash  String?
+  executionTokenHash String?
+  tokenUsedAt        DateTime?
+  decidedAt          DateTime?
+  executedAt         DateTime?
+  errorCode          String?
+  errorMessage       String?
+  resultSummary      String?
+  idempotencyKey     String
+
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connection   ConnectorConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  activityEvents ConnectorActivityEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, userId, idempotencyKey])
+  @@index([organizationId, userId, status])
+  @@index([expiresAt])
+  @@index([connectionId])
+}
+
+/// Per-user preference for low-risk connector mutations (high-risk always asks).
+model ConnectorActionPreference {
+  id             String               @id @default(cuid())
+  organizationId String
+  userId         String
+  lowRiskMode    ConnectorLowRiskMode @default(ASK)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, userId])
+}
+
+/// Durable connector/MCP activity feed for the acting user.
+model ConnectorActivityEvent {
+  id             String               @id @default(cuid())
+  organizationId String
+  userId         String
+  provider       ConnectorProvider?
+  connectionId   String?
+  toolName       String
+  risk           ConnectorActionRisk
+  outcome        String
+  requestId      String?
+  details        Json?
+
+  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connection   ConnectorConnection?  @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  request      ConnectorActionRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@index([organizationId, userId, createdAt])
+  @@index([requestId])
+  @@index([connectionId])
 }
 
 model ConnectorSyncJob {
