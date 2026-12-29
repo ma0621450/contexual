@@ -12,6 +12,7 @@ export default async function ClientPage({
       clientId={id}
       isAdmin={user?.role === 'ADMIN'}
       currentUserId={user?.id ?? ''}
+      activeClientId={user?.activeClientId ?? null}
     />
   );
 }

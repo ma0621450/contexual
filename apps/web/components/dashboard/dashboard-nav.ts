@@ -89,6 +89,14 @@ export type Crumb = { href?: string; label: string };
 
 /** One segment on a section root, so the header matches the single Figma label. */
 export function dashboardCrumbs(pathname: string, isAdmin: boolean): Crumb[] {
+  if (pathname === '/dashboard/clients' || pathname.startsWith('/dashboard/clients/')) {
+    if (pathname === '/dashboard/clients') return [{ label: 'Clients' }];
+    return [
+      { href: '/dashboard/clients', label: 'Clients' },
+      { label: 'Client' },
+    ];
+  }
+
   const match = visibleNav(isAdmin)
     .filter((item) => isNavActive(pathname, item.href))
     .sort((a, b) => b.href.length - a.href.length)[0];

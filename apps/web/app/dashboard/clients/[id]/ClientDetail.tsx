@@ -24,6 +24,7 @@ import { ClientModelPanel } from '@/components/clients/ClientModelPanel';
 import { ClientOverview } from '@/components/clients/ClientOverview';
 import { ClientTeamPanel } from '@/components/clients/ClientTeamPanel';
 import { ClientUsagePanel } from '@/components/clients/ClientUsagePanel';
+import { useActiveClientSwitch } from '@/components/clients/use-active-client';
 import { clientActionClass, clientPageClass, clientTitleClass } from '@/components/clients/format';
 import { clientPermissions } from '@/components/clients/permissions';
 import type {
@@ -39,11 +40,14 @@ export function ClientDetail({
   clientId,
   isAdmin,
   currentUserId,
+  activeClientId,
 }: {
   clientId: string;
   isAdmin: boolean;
   currentUserId: string;
+  activeClientId: string | null;
 }) {
+  const { busy: opening, setActiveClient } = useActiveClientSwitch();
   const [data, setData] = useState<ClientWorkspaceData | null>(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('overview');
@@ -151,11 +155,27 @@ export function ClientDetail({
             </Badge>
           </div>
         </div>
-        {access.canArchive ? (
-          <Button type="button" variant="secondary" onClick={() => setConfirmArchive(true)}>
-            Archive
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {activeClientId === clientId ? (
+            <Button type="button" variant="secondary" disabled>
+              Current workspace
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              className={clientActionClass}
+              disabled={opening}
+              onClick={() => void setActiveClient(clientId, { openChat: true })}
+            >
+              {opening ? 'Opening…' : 'Open workspace'}
+            </Button>
+          )}
+          {access.canArchive ? (
+            <Button type="button" variant="secondary" onClick={() => setConfirmArchive(true)}>
+              Archive
+            </Button>
+          ) : null}
+        </div>
         {access.canRestore ? (
           <Button type="button" className={clientActionClass} onClick={() => void setStatus('restore')} disabled={busy}>
             Restore

@@ -81,11 +81,11 @@ test('an admin can create a client, switch into it, and keep archived chat read-
   await expect(page.getByRole('heading', { name: 'Client comparison' })).toBeVisible();
   await page.goto('/dashboard/clients');
 
-  await page.getByRole('button', { name: 'Switch client workspace' }).click();
-  await page.getByRole('menuitem', { name: northwind }).click();
-  await expect(page.getByRole('button', { name: 'Switch client workspace' })).toContainText(
-    northwind,
-  );
+  await page.getByRole('button', { name: `Open workspace ${northwind}` }).click();
+  await expect(page.getByRole('region', { name: new RegExp(`${northwind}, CLIENT WORKSPACE MODE`) })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Leave Workspace' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Switch Workspace' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Return to organization' })).toHaveCount(0);
 
   await executeSql(`
     INSERT INTO "Conversation" (
@@ -120,16 +120,30 @@ test('an admin can create a client, switch into it, and keep archived chat read-
   await page.getByRole('button', { name: note, exact: true }).click();
   await expect(page.getByText(message)).toBeVisible();
 
-  await page.getByRole('button', { name: 'Switch client workspace' }).click();
-  await page.getByRole('menuitem', { name: fabrikam }).click();
-  await expect(page.getByRole('button', { name: 'Switch client workspace' })).toContainText(
-    fabrikam,
-  );
+  await page.goto('/dashboard/clients');
+  await page.getByRole('button', { name: `Open workspace ${fabrikam}` }).click();
+  await expect(page.getByRole('region', { name: new RegExp(`${fabrikam}, CLIENT WORKSPACE MODE`) })).toBeVisible();
   await expect(page.getByRole('button', { name: note, exact: true })).toHaveCount(0);
   await expect(page.getByText('No conversations yet.')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Switch client workspace' }).click();
-  await page.getByRole('menuitem', { name: northwind }).click();
+  await page.goto('/dashboard/clients');
+  await page.getByRole('button', { name: `Open workspace ${northwind}` }).click();
+  await expect(page.getByRole('button', { name: note, exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Leave Workspace' }).click();
+  await expect(page.getByText('Organization workspace')).toBeVisible();
+  await expect(page.getByRole('region', { name: /CLIENT WORKSPACE MODE/ })).toHaveCount(0);
+  await page.goto('/dashboard/clients');
+  await expect(page.getByRole('link', { name: northwind })).toBeVisible();
+  await page.getByRole('button', { name: `Open workspace ${northwind}` }).click();
+  await page.getByRole('button', { name: 'Switch Workspace' }).click();
+  await page.getByRole('menuitem', { name: fabrikam }).click();
+  await expect(page.getByRole('region', { name: new RegExp(`${fabrikam}, CLIENT WORKSPACE MODE`) })).toBeVisible();
+  await expect(page.getByRole('button', { name: note, exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Leave Workspace' }).click();
+  await expect(page.getByText('Organization workspace')).toBeVisible();
+  await page.goto('/dashboard/clients');
+  await page.getByRole('button', { name: `Open workspace ${northwind}` }).click();
   await expect(page.getByRole('button', { name: note, exact: true })).toBeVisible();
 
   await page.goto(`/dashboard/clients/${northwindId}`);

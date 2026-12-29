@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api/client';
+import { useActiveClientSwitch } from '@/components/clients/use-active-client';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -36,7 +38,15 @@ import { Textarea } from '@/components/ui/textarea';
 import { clientActionClass, clientFieldClass, clientPageClass, clientTitleClass } from '@/components/clients/format';
 import type { ClientListRow } from '@/components/clients/types';
 
-export function ClientsHome({ isAdmin }: { isAdmin: boolean }) {
+export function ClientsHome({
+  isAdmin,
+  activeClientId,
+}: {
+  isAdmin: boolean;
+  activeClientId: string | null;
+}) {
+  const router = useRouter();
+  const { busy, setActiveClient } = useActiveClientSwitch();
   const [clients, setClients] = useState<ClientListRow[]>([]);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('ALL');
@@ -108,7 +118,7 @@ export function ClientsHome({ isAdmin }: { isAdmin: boolean }) {
         <div>
           <h1 className={clientTitleClass}>Clients</h1>
           <p className="mt-1 max-w-xl text-[16px] leading-7 text-[#a1a1aa]">
-            Client workspaces stay inside this organization. Personal chats stay private.
+            Open a client workspace you can access. Each workspace keeps its own chats, files, and brand.
           </p>
         </div>
         {isAdmin ? (
@@ -166,7 +176,7 @@ export function ClientsHome({ isAdmin }: { isAdmin: boolean }) {
             <p className="mt-1 text-sm text-[#a1a1aa]">
               {isAdmin
                 ? 'Create a client to keep its chats, files, and brand separate.'
-                : 'Clients appear here after an admin or manager assigns you.'}
+                : 'Clients appear here after an admin or manager gives you access.'}
             </p>
           </div>
         ) : (
@@ -177,6 +187,7 @@ export function ClientsHome({ isAdmin }: { isAdmin: boolean }) {
                 <TableHead>Reference</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Updated</TableHead>
+                <TableHead className="text-right">Workspace</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -205,6 +216,29 @@ export function ClientsHome({ isAdmin }: { isAdmin: boolean }) {
                   </TableCell>
                   <TableCell className="text-[#a1a1aa]">
                     {new Date(client.updatedAt).toLocaleDateString('en-US')}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {client.id === activeClientId ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => router.push('/dashboard/chat')}
+                      >
+                        Current workspace
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        className={clientActionClass}
+                        disabled={busy}
+                        aria-label={`Open workspace ${client.name}`}
+                        onClick={() =>
+                          void setActiveClient(client.id, { openChat: true })
+                        }
+                      >
+                        Open workspace
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}

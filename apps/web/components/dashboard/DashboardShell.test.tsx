@@ -23,11 +23,11 @@ vi.mock('next/link', () => ({
     </a>
   ),
 }));
-vi.mock('@/components/clients/ClientSwitcher', () => ({
-  ClientSwitcher: () => <div>Client switcher</div>,
-}));
 vi.mock('@/components/dashboard/OrganizationSwitcher', () => ({
   OrganizationSwitcher: () => <div>Organization switcher</div>,
+}));
+vi.mock('@/components/dashboard/ClientWorkspaceHeader', () => ({
+  ClientWorkspaceHeader: () => <div>Client workspace header</div>,
 }));
 vi.mock('@/components/dashboard/UserMenu', () => ({
   UserMenu: () => <div>User menu</div>,
@@ -78,7 +78,12 @@ describe('DashboardShell role navigation', () => {
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent(
       'Billing',
     );
+    expect(screen.getByRole('link', { name: 'Clients' })).toBeInTheDocument();
     expect(screen.getByText('Organization switcher')).toBeInTheDocument();
+    expect(screen.queryByText('Client workspace header')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Switch client workspace' }),
+    ).not.toBeInTheDocument();
     expect(screen.getByText('User menu')).toBeInTheDocument();
     expect(
       screen.queryByRole('link', { name: 'Audit Logs' }),
@@ -94,6 +99,21 @@ describe('DashboardShell role navigation', () => {
 
     expect(screen.getByRole('link', { name: 'Audit Logs' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Billing' })).toBeInTheDocument();
+  });
+
+  it('shows the client workspace header outside the sidebar', () => {
+    render(
+      <DashboardShell {...props} activeClientId="client-1" isAdmin={false}>
+        <div>Page</div>
+      </DashboardShell>,
+    );
+
+    expect(screen.getByText('Client workspace header')).toBeInTheDocument();
+    expect(screen.getByText('Organization switcher')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Clients' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Leave Workspace' }),
+    ).not.toBeInTheDocument();
   });
 
   it('collapses the sidebar and opens the command palette from the keyboard', async () => {

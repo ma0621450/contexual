@@ -9,7 +9,7 @@ import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import type { OrganizationMembership } from '@/lib/api/server';
 import { CommandPalette } from '@/components/dashboard/CommandPalette';
-import { ClientSwitcher } from '@/components/clients/ClientSwitcher';
+import { ClientWorkspaceHeader } from '@/components/dashboard/ClientWorkspaceHeader';
 import { OrganizationSwitcher } from '@/components/dashboard/OrganizationSwitcher';
 import { UserMenu } from '@/components/dashboard/UserMenu';
 import {
@@ -144,7 +144,7 @@ export function DashboardShell({
           <nav
             aria-label="Workspace"
             className={cn(
-              'mt-[47px] flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto',
+              'sidebar-nav-scroll mt-[47px] flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto',
               collapsed && !mobileOpen && 'mt-[49px] items-center gap-1.5',
             )}
           >
@@ -175,11 +175,12 @@ export function DashboardShell({
             ))}
           </nav>
 
-          <div className={cn('mt-4', collapsed && !mobileOpen && 'flex justify-center')}>
-            <ClientSwitcher
-              activeClientId={activeClientId}
-              compact={collapsed && !mobileOpen}
-            />
+          <div
+            className={cn(
+              'mt-4',
+              collapsed && !mobileOpen && 'flex flex-col items-center',
+            )}
+          >
             <OrganizationSwitcher
               organizations={organizations}
               activeOrganizationId={activeOrganizationId}
@@ -277,6 +278,16 @@ export function DashboardShell({
             </button>
             <UserMenu name={user.name} email={user.email} role={user.role} />
           </header>
+
+          {activeClientId ? (
+            <ClientWorkspaceHeader
+              activeClientId={activeClientId}
+              organizationName={
+                organizations.find((organization) => organization.id === activeOrganizationId)
+                  ?.name ?? 'Organization'
+              }
+            />
+          ) : null}
 
           <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
         </div>

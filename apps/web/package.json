@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node ../../scripts/wait-for-api.mjs && next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",

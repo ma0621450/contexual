@@ -46,7 +46,7 @@ export function UserMenu({ name, email, role }: UserMenuProps) {
           <span className="truncate text-xs font-normal text-muted-foreground">
             {email}
           </span>
-          <span className="mt-1 w-fit rounded-full bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground uppercase tracking-wide">
+          <span className="mt-1 w-fit rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-white uppercase tracking-wide">
             {role}
           </span>
         </DropdownMenuLabel>

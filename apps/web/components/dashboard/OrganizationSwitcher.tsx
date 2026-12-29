@@ -54,10 +54,15 @@ export function OrganizationSwitcher({
               {active?.name?.charAt(0).toUpperCase() ?? 'P'}
             </span>
             {compact ? null : (
-              <span className="truncate text-sm font-medium">
-                {switching
-                  ? 'Switching…'
-                  : (active?.name ?? 'Select organization')}
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-medium">
+                  {switching
+                    ? 'Switching…'
+                    : (active?.name ?? 'Select organization')}
+                </span>
+                <span className="block truncate text-[11px] text-shell-muted">
+                  Organization workspace
+                </span>
               </span>
             )}
           </span>
